@@ -1,8 +1,12 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../context/AuthContext.js";
 import { AppShell } from "../components/AppShell.js";
-import { adminNavItems } from "../components/Sidebar.js";
+import { PageHeader } from "../components/PageHeader.js";
+import { StatCard } from "../components/StatCard.js";
+import { Badge } from "../components/Badge.js";
 import { Alert } from "../components/Alert.js";
+import { adminNavItems } from "../components/Sidebar.js";
+import { BuildingIcon, UsersIcon, SparkleIcon } from "../components/icons.js";
 import { loadSession } from "../lib/tokens.js";
 import { API_URL } from "../lib/config.js";
 
@@ -18,13 +22,19 @@ interface AdminOrganization {
   aiDraftsUsedThisMonth: number;
 }
 
+function statusBadge(org: AdminOrganization) {
+  if (org.suspended) return <Badge variant="danger">Suspended</Badge>;
+  if (org.subscriptionStatus === "PAST_DUE") return <Badge variant="warning">Past due</Badge>;
+  if (org.subscriptionStatus === "CANCELED") return <Badge variant="neutral">Canceled</Badge>;
+  return <Badge variant="success">Active</Badge>;
+}
+
 /**
- * Deliberately minimal, same spirit as DashboardPage.tsx — proves the
- * admin login actually works end to end (token issued, stored, accepted
- * by a real admin-only route) rather than building the full admin panel
- * (plan editing, suspension, error log) this round. Logout now lives in
- * the sidebar (AppShell), not on this page itself. No "Admin" sidebar
- * link here — you're already on it, see docs/decisions.md.
+ * Deliberately minimal in DATA, same spirit as DashboardPage.tsx — proves
+ * the admin login actually works end to end rather than building the full
+ * admin panel (plan editing, suspension, error log) this round. The
+ * layout — stat summary + a real table instead of a bare list — is the
+ * actual deliverable here.
  */
 export function AdminDashboardPage() {
   const { admin } = useAuth();
@@ -50,52 +60,67 @@ export function AdminDashboardPage() {
     };
   }, []);
 
+  const totals = organizations?.reduce(
+    (acc, org) => ({
+      seatsUsed: acc.seatsUsed + org.seatsUsed,
+      aiDrafts: acc.aiDrafts + org.aiDraftsUsedThisMonth
+    }),
+    { seatsUsed: 0, aiDrafts: 0 }
+  );
+
   return (
     <AppShell navItems={adminNavItems}>
-      <div className="flex h-full flex-col items-center gap-4 px-4 py-10">
-        <h1 className="text-2xl font-semibold text-deskly-700">Platform Admin</h1>
-        <p className="text-sm text-slate-500">
-          Signed in as platform admin{admin?.email ? ` (${admin.email})` : ""}
-        </p>
+      <PageHeader
+        title="Organizations"
+        subtitle={`Platform-wide view across every tenant${admin?.email ? ` — signed in as ${admin.email}` : ""}.`}
+      />
 
-        <div className="w-full max-w-2xl rounded-lg border border-slate-200 p-5 shadow-sm">
-          <h2 className="mb-3 text-sm font-semibold text-slate-700">Organizations</h2>
-          {error ? <Alert variant="error">{error}</Alert> : null}
-          {!organizations && !error ? <p className="text-sm text-slate-400">Loading…</p> : null}
-          {organizations ? (
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 text-slate-500">
-                  <th className="py-1 pr-2">Name</th>
-                  <th className="py-1 pr-2">Plan</th>
-                  <th className="py-1 pr-2">Status</th>
-                  <th className="py-1 pr-2">Seats</th>
-                  <th className="py-1 pr-2">AI drafts</th>
-                </tr>
-              </thead>
-              <tbody>
-                {organizations.map((org) => (
-                  <tr key={org.id} className="border-b border-slate-100">
-                    <td className="py-1 pr-2">{org.name}</td>
-                    <td className="py-1 pr-2">{org.plan}</td>
-                    <td className="py-1 pr-2">{org.suspended ? "Suspended" : org.subscriptionStatus}</td>
-                    <td className="py-1 pr-2">
-                      {org.seatsUsed}/{org.seatLimit}
-                    </td>
-                    <td className="py-1 pr-2">
-                      {org.aiDraftsUsedThisMonth}/{org.aiDraftLimit}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : null}
-        </div>
-
-        <p className="text-sm text-slate-400">
-          Changing plans, suspending organizations, and the error log are next features.
-        </p>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <StatCard icon={BuildingIcon} label="Organizations" value={organizations?.length ?? "—"} />
+        <StatCard icon={UsersIcon} label="Seats in use" value={totals?.seatsUsed ?? "—"} />
+        <StatCard icon={SparkleIcon} label="AI drafts this month" value={totals?.aiDrafts ?? "—"} />
       </div>
+
+      <div className="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        {error ? (
+          <div className="p-5">
+            <Alert variant="error">{error}</Alert>
+          </div>
+        ) : null}
+        {!organizations && !error ? <p className="p-5 text-sm text-slate-400">Loading…</p> : null}
+        {organizations ? (
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium uppercase tracking-wide text-slate-500">
+                <th className="px-5 py-3">Name</th>
+                <th className="px-5 py-3">Plan</th>
+                <th className="px-5 py-3">Status</th>
+                <th className="px-5 py-3">Seats</th>
+                <th className="px-5 py-3">AI drafts</th>
+              </tr>
+            </thead>
+            <tbody>
+              {organizations.map((org) => (
+                <tr key={org.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
+                  <td className="px-5 py-3 font-medium text-slate-900">{org.name}</td>
+                  <td className="px-5 py-3 text-slate-600">{org.plan}</td>
+                  <td className="px-5 py-3">{statusBadge(org)}</td>
+                  <td className="px-5 py-3 text-slate-600">
+                    {org.seatsUsed}/{org.seatLimit}
+                  </td>
+                  <td className="px-5 py-3 text-slate-600">
+                    {org.aiDraftsUsedThisMonth}/{org.aiDraftLimit}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : null}
+      </div>
+
+      <p className="mt-4 text-sm text-slate-400">
+        Changing plans, suspending organizations, and the error log are next features.
+      </p>
     </AppShell>
   );
 }

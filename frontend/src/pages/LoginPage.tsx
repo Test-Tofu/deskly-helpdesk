@@ -113,63 +113,95 @@ export function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-white px-4">
-      <div className="w-full max-w-sm">
-        <h1 className="mb-1 text-center text-2xl font-semibold text-deskly-700">Deskly</h1>
-        <p className="mb-6 text-center text-sm text-slate-500">Sign in to your helpdesk</p>
+    <div className="flex min-h-screen bg-white">
+      {/* Brand panel — fills the empty space a lone centered card used to
+          leave, and only costs a `hidden lg:flex` on small screens. */}
+      <div className="hidden w-1/2 flex-col justify-between bg-gradient-to-br from-deskly-700 via-deskly-600 to-deskly-500 p-12 text-white lg:flex">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/15 text-base font-bold">D</span>
+          <span className="text-lg font-semibold tracking-tight">Deskly</span>
+        </div>
+        <div className="max-w-md">
+          <h2 className="text-3xl font-semibold leading-tight tracking-tight">
+            Run your team&rsquo;s support from one place.
+          </h2>
+          <p className="mt-4 text-deskly-100">
+            Tickets, teammates, and AI-drafted replies — organized per organization, with nothing visible across
+            tenants.
+          </p>
+        </div>
+        <p className="text-sm text-deskly-100/80">&copy; {new Date().getFullYear()} Deskly</p>
+      </div>
 
-        {organizationChoices ? (
-          <div className="flex flex-col gap-3 rounded-lg border border-slate-200 p-5 shadow-sm">
-            <p className="text-sm text-slate-700">
-              That email is used by more than one organization. Which one do you want to sign in to?
-            </p>
-            <div className="flex flex-col gap-2">
-              {organizationChoices.map((org) => (
-                <Button
-                  key={org.slug}
-                  type="button"
-                  variant="secondary"
-                  isLoading={isSubmitting}
-                  onClick={() => void handleChooseOrganization(org.slug)}
-                >
-                  {org.name}
-                </Button>
-              ))}
-            </div>
-            <button
-              type="button"
-              className="text-sm text-slate-500 underline hover:text-slate-700"
-              onClick={() => setOrganizationChoices(null)}
-            >
-              Back
-            </button>
+      {/* Form panel */}
+      <div className="flex flex-1 items-center justify-center px-4 py-12">
+        <div className="w-full max-w-sm">
+          <div className="mb-8 flex items-center gap-2.5 lg:hidden">
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-deskly-600 text-base font-bold text-white">
+              D
+            </span>
+            <span className="text-lg font-semibold tracking-tight text-deskly-700">Deskly</span>
           </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="flex flex-col gap-4 rounded-lg border border-slate-200 p-5 shadow-sm">
-            {errorMessage ? <Alert variant="error">{errorMessage}</Alert> : null}
 
-            <TextField
-              label="Email"
-              type="email"
-              autoComplete="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-            <TextField
-              label="Password"
-              type="password"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Welcome back</h1>
+          <p className="mb-8 mt-1 text-sm text-slate-500">Sign in to your helpdesk</p>
 
-            <Button type="submit" isLoading={isSubmitting} className="mt-2 w-full">
-              Sign in
-            </Button>
-          </form>
-        )}
+          {organizationChoices ? (
+            <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+              <p className="text-sm text-slate-700">
+                That email is used by more than one organization. Which one do you want to sign in to?
+              </p>
+              <div className="flex flex-col gap-2">
+                {organizationChoices.map((org) => (
+                  <Button
+                    key={org.slug}
+                    type="button"
+                    variant="secondary"
+                    isLoading={isSubmitting}
+                    onClick={() => void handleChooseOrganization(org.slug)}
+                  >
+                    {org.name}
+                  </Button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="text-sm text-slate-500 underline hover:text-slate-700"
+                onClick={() => setOrganizationChoices(null)}
+              >
+                Back
+              </button>
+            </div>
+          ) : (
+            <form
+              onSubmit={handleSubmit}
+              className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+            >
+              {errorMessage ? <Alert variant="error">{errorMessage}</Alert> : null}
+
+              <TextField
+                label="Email"
+                type="email"
+                autoComplete="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+              <TextField
+                label="Password"
+                type="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+
+              <Button type="submit" isLoading={isSubmitting} className="mt-2 w-full">
+                Sign in
+              </Button>
+            </form>
+          )}
+        </div>
       </div>
     </div>
   );

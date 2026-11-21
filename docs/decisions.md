@@ -157,20 +157,42 @@ the "normal pages" list at the top is passed in as `navItems`
 (`dashboardNavItems` vs `adminNavItems`), so a tenant page and an admin
 page look consistent without being the same route tree.
 
-The "Admin" shortcut button is the one piece that's genuinely different
-per kind: it's shown on the tenant shell (`showAdminLink`) as a
-convenience, and omitted on the admin shell itself — a link to the page
-you're already standing on is noise, not navigation. Clicking it as a
-non-admin bounces to `/login` via `RequireAuth`'s existing kind check
-(decision #1's separation again) — that's accepted, existing behavior,
-not a new gap introduced by adding the button.
-
 `/settings` is a single shared route, reachable by either kind, backed
 by a new `RequireAuth kind="any"` mode (requires *some* session, not a
 specific one) — otherwise the Settings button would need its own
 `/admin/settings` duplicate for no actual settings yet to differ on.
 
-## 7. What was cut this round
+**Revised:** the sidebar originally also showed an "Admin" shortcut on
+the tenant shell, reasoned as a harmless convenience — clicking it as a
+non-admin just bounces to `/login` via `RequireAuth`'s existing kind
+check, so no *access* was ever at risk. Removed on explicit instruction
+("organizations should not be able to see the admin button"), and in
+hindsight the right call on its own terms, not just because it was
+asked for: a customer-facing surface shouldn't hint that an admin portal
+exists at all. Knowing `/admin` is a real route you could try
+credentials against is information a customer gains for free from a
+button that was never going to let them in anyway — no reason to hand
+that over. The button is gone outright (not hidden behind a prop) so
+there's no toggle left that could get flipped back on by accident.
+
+## 7. Visual pass: filling the layout instead of one centered box
+
+Every logged-in page previously centered a single small card in an
+otherwise empty page — functional, but not what "modern SaaS dashboard"
+looks like, and explicitly called out as too sparse. Added shared
+`PageHeader`, `StatCard`, and `Badge` components
+(`frontend/src/components/`) so `DashboardPage` and `AdminDashboardPage`
+use the available width (a stat-card row + a real content card/table)
+instead of leaving it blank. `LoginPage` gained a split layout — a brand
+panel on the left (hidden below the `lg` breakpoint, where there's no
+width to spare) instead of a lone box floating in white space.
+
+No behavior changed: same routes, same auth logic, same data. Not worth
+new tests on its own — the existing test suite already exercises every
+page's actual behavior through the new markup and still passes unchanged,
+which is the right signal for a presentational-only pass.
+
+## 8. What was cut this round
 
 Scope for this pass: Docker Postgres, JWT auth (signup/login/refresh/logout/
 password reset), multitenancy enforcement at the data layer, platform admin

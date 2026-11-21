@@ -22,7 +22,7 @@ export const TextField = forwardRef<HTMLInputElement, TextFieldProps>(function T
         id={inputId}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : undefined}
-        className={`rounded-md border px-3 py-2 text-slate-900 outline-none transition focus:ring-2 focus:ring-deskly-500 ${
+        className={`rounded-lg border bg-white px-3 py-2.5 text-slate-900 outline-none transition focus:ring-2 focus:ring-deskly-500/40 ${
           error ? "border-red-400" : "border-slate-300 focus:border-deskly-500"
         }`}
         {...inputProps}

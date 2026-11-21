@@ -50,16 +50,11 @@ describe("<Sidebar />", () => {
     expect(screen.getByRole("link", { name: /organizations/i })).toHaveAttribute("href", "/admin");
   });
 
-  it("shows the Admin link above Settings when showAdminLink is true", () => {
-    renderSidebar({ showAdminLink: true });
-    const adminLink = screen.getByRole("link", { name: /^admin$/i });
-    const settingsLink = screen.getByRole("link", { name: /settings/i });
-    expect(adminLink).toHaveAttribute("href", "/admin");
-    expect(adminLink.compareDocumentPosition(settingsLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
+  it("never renders an Admin link, for the tenant nav set or the admin nav set — organizations must never see a path to the admin login", () => {
+    renderSidebar({ navItems: dashboardNavItems });
+    expect(screen.queryByRole("link", { name: /^admin$/i })).not.toBeInTheDocument();
 
-  it("hides the Admin link when showAdminLink is false (the default)", () => {
-    renderSidebar();
+    renderSidebar({ navItems: adminNavItems });
     expect(screen.queryByRole("link", { name: /^admin$/i })).not.toBeInTheDocument();
   });
 
