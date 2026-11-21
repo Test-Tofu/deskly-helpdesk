@@ -95,14 +95,37 @@ belt-and-suspenders second layer. Deferred — worth adding once the ticket
 feature lands and there's a second call site to actually see RLS pay for
 itself; noting it here so it isn't forgotten.
 
-## 4. What was cut this round
+## 4. Frontend login: token storage, and the organization-picker UI
+
+The login page stores `accessToken`/`refreshToken` in `localStorage`
+(`frontend/src/lib/tokens.ts`), not an httpOnly cookie. This is a real
+trade-off, not an oversight: `POST /auth/login` returns tokens in the JSON
+response body (see `backend/src/auth/routes.ts`), not as a `Set-Cookie`
+header, so there is currently nowhere else on the client to put them.
+`localStorage` is readable by any script running on the page, which is a
+real XSS exposure a cookie-based design avoids. Accepted for now because
+changing it means the backend issuing `Set-Cookie` with `httpOnly`,
+`secure`, `sameSite` instead of a JSON field — a backend contract change,
+not a frontend-only fix — and is listed under "what was cut" below as the
+upgrade path if this goes further than a take-home submission.
+
+The 409 "this email belongs to more than one organization" response (see
+decision #2) gets its own screen state — a list of organizations to choose
+from — rather than being folded into the generic error `Alert`, because
+it isn't an error: the credentials were correct, the request just needs
+one more piece of information. Treating it as an error and asking the
+user to retype their password would be a worse experience for a case the
+backend already handles gracefully.
+
+## 5. What was cut this round
 
 Scope for this pass: Docker Postgres, JWT auth (signup/login/refresh/logout/
 password reset), multitenancy enforcement at the data layer, platform admin
 login + a working subset of the admin panel (list orgs, view one org,
 change plan limits, suspend/re-enable, view recent errors), lockout +
-rate-limiting, structured/redacted logging, and the full unit + integration
-test suite for all of the above.
+rate-limiting, structured/redacted logging, the full unit + integration
+test suite for all of the above, and (this round) the customer login page
++ a minimal authenticated landing page wired to it.
 
 Cut, deliberately, for later rounds (not forgotten — tracked here per the
 brief's "what you cut, and why"):
@@ -119,3 +142,18 @@ brief's "what you cut, and why"):
   actual outbound alert (Sentry, see the note below) isn't wired up yet.
 - **CI's deploy job** is a placeholder (`.github/workflows/ci.yml`) — real
   once Vercel + droplet hosting exist to deploy to.
+- **Signup page, platform-admin login page.** Only the customer login page
+  was asked for this round. Signup and the admin panel UI both call
+  routes that already exist and are already tested; they're just not
+  wired up to a page yet.
+- **httpOnly-cookie token storage** (see decision #4) — the backend would
+  need to set `Set-Cookie` instead of returning tokens in the JSON body.
+  Worth doing before this goes to a real production audience; not worth
+  a backend contract change for a take-home submission's login page.
+- **Vercel SPA rewrite config.** `BrowserRouter` client-side routes
+  (`/login`, `/`) work today because Vite's dev server falls back to
+  `index.html` for any path automatically. A static Vercel deploy of the
+  `frontend/dist` build needs an explicit rewrite (`vercel.json`: all
+  paths → `/index.html`) or a direct link to `/login` 404s in production.
+  Not done yet because hosting itself isn't wired up — flagged here so
+  it isn't forgotten when it is.

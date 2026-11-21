@@ -6,14 +6,15 @@ the way they are — read that before changing auth, tenancy, or the data model.
 ## Running this locally
 
 ```bash
-cp .env.example .env                      # docker-compose vars
-cp backend/.env.example backend/.env      # fill in 4 JWT secrets: openssl rand -base64 48 (x4, never reuse one)
-npm install                               # installs both workspaces
-npm run dev:db                            # starts Postgres in Docker
+cp .env.example .env                        # docker-compose vars
+cp backend/.env.example backend/.env        # fill in 4 JWT secrets: openssl rand -base64 48 (x4, never reuse one)
+cp frontend/.env.example frontend/.env      # VITE_API_URL — defaults to localhost:4000, fine as-is for local dev
+npm install                                 # installs both workspaces
+npm run dev:db                              # starts Postgres in Docker
 npm run --workspace backend prisma:migrate
-npm run --workspace backend prisma:seed   # demo org, pro org, platform admin
-npm run dev:backend                       # http://localhost:4000
-npm run dev:frontend                      # http://localhost:5173
+npm run --workspace backend prisma:seed     # demo org, pro org, platform admin — see prisma/seed.ts for the logins
+npm run dev:backend                         # http://localhost:4000
+npm run dev:frontend                        # http://localhost:5173 — login page lives at /login
 ```
 
 ## Non-negotiable rules for this codebase
@@ -41,7 +42,8 @@ stop and ask rather than quietly bending it.
 
 - `npm run test:backend:unit` — pure functions, no database, must stay under a couple of seconds. Run this before every commit.
 - `npm run test:backend:integration` — real Fastify app + real Postgres (`db:test:up` first, or let CI's service container handle it). This is what actually proves multitenancy isolation and the auth flows end to end; see `backend/test/integration/`.
-- CI (`.github/workflows/ci.yml`) runs lint + typecheck + both test suites on every push, and only lets `deploy` run on `main` after they're green.
+- `npm run test --workspace frontend` — component tests (Testing Library) + unit tests for `src/lib/api.ts` and `src/lib/tokens.ts`. The API client tests assert the exact response shapes `backend/src/auth/routes.ts` returns for every status code (200/401/403/409/429/400) — if a backend response shape changes, the matching case in `frontend/src/lib/api.ts` and its test must change in the same commit, not after someone notices the UI silently stopped handling it.
+- CI (`.github/workflows/ci.yml`) runs lint + typecheck + tests (+ build for the frontend) for both workspaces on every push — it's an npm workspaces repo with one root `package-lock.json`, so every CI step runs `npm ci` at the repo root and scopes into a workspace with `--workspace`, never `npm ci` inside `backend/` or `frontend/` directly (there's no lockfile there to find). Deploy only runs on `main` after both jobs are green.
 - For a full manual pass against the running app (not just the test suite), see `docs/qa-checklist.md` and the `/verify-e2e` skill below.
 
 ## Skills and conventions for an AI agent working in this repo

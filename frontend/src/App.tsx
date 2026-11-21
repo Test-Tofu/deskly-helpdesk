@@ -1,12 +1,25 @@
-// Placeholder shell. Deliberately not building signup/login pages yet —
-// this round's scope was the database, auth API, admin login/API,
-// security and tests (see docs/decisions.md). Theme tokens (deskly-*,
-// tailwind.config.ts) are wired so the next round's pages just use them.
+import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { AuthProvider } from "./context/AuthContext.js";
+import { RequireAuth } from "./components/RequireAuth.js";
+import { LoginPage } from "./pages/LoginPage.js";
+import { DashboardPage } from "./pages/DashboardPage.js";
+
 export default function App() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-white">
-      <h1 className="text-3xl font-semibold text-deskly-700">Deskly</h1>
-      <p className="text-slate-500">Frontend scaffold ready. Pages come next.</p>
-    </div>
+    <AuthProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route
+            path="/"
+            element={
+              <RequireAuth>
+                <DashboardPage />
+              </RequireAuth>
+            }
+          />
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
   );
 }

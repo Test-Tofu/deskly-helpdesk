@@ -17,6 +17,17 @@ checked and what you did not," rather than silently skipping it.
       and returns an access + refresh token. **[automated]**
 - [ ] 2. Log out (`/auth/logout` with the refresh token), then log back in
       with `/auth/login`. **[automated]**
+- [ ] 2a. **[manual]** In the browser at `/login`: sign in with a seeded
+      demo login (`owner@acme-demo.test` / `DemoOwnerPass!2024`), land on
+      the dashboard, click "Log out," confirm you're bounced back to
+      `/login`. Then try a wrong password (see the generic error), and
+      sign up the SAME seeded org's owner a second time elsewhere (or any
+      email already seeded under two orgs) to see the organization-picker
+      screen instead of an error.
+- [ ] 2b-ui. **[manual]** Reload the page while logged in — confirm you
+      stay logged in (session restore via `GET /me` on mount,
+      `frontend/src/context/AuthContext.tsx`) rather than bouncing to
+      `/login`.
 - [ ] 2b. Request a password reset, grab the link from
       `devResetLinks` in the response (no real email provider yet — see
       `docs/decisions.md`), confirm it, log in with the new password, and

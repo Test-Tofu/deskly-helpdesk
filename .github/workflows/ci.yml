@@ -3,8 +3,14 @@ name: CI
 # Feature 8: "A pipeline that runs your checks on every change, and a
 # deploy path that only runs when the checks are green." The deploy job is
 # a placeholder until hosting (Vercel + the droplet) is wired up — it is
-# gated on `needs: [backend]` succeeding, which is the mechanism that
-# matters; its body gets filled in once hosting exists.
+# gated on `needs: [backend, frontend]` succeeding, which is the mechanism
+# that matters; its body gets filled in once hosting exists.
+#
+# This is an npm workspaces repo (one root package-lock.json, not one per
+# workspace) — `npm ci` runs from the repo root in every job, then each
+# step scopes into its workspace with `--workspace`. Running `npm ci`
+# inside backend/ or frontend/ directly (an earlier version of this file
+# did) fails: there is no per-workspace lockfile for it to find.
 on:
   push:
     branches: ["**"]
@@ -27,9 +33,6 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-    defaults:
-      run:
-        working-directory: backend
     steps:
       - uses: actions/checkout@v4
 
@@ -37,28 +40,52 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
-          cache-dependency-path: backend/package-lock.json
 
       - name: Install dependencies
         run: npm ci
 
       - name: Lint
-        run: npm run lint
+        run: npm run lint --workspace backend
 
       - name: Typecheck
-        run: npm run typecheck
+        run: npm run typecheck --workspace backend
 
       - name: Unit tests
-        run: npm run test:unit
+        run: npm run test:unit --workspace backend
 
       - name: Integration tests
-        run: npm run test:integration
+        run: npm run test:integration --workspace backend
         env:
           TEST_DATABASE_URL: postgresql://deskly_test:deskly_test_password@localhost:5433/deskly_test
 
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint --workspace frontend
+
+      - name: Typecheck
+        run: npm run typecheck --workspace frontend
+
+      - name: Unit tests
+        run: npm run test --workspace frontend
+
+      - name: Build
+        run: npm run build --workspace frontend
+
   deploy:
-    needs: [backend]
+    needs: [backend, frontend]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - run: echo "Deploy step placeholder — wired up once droplet/Vercel hosting is in place. Gate (needs:backend, main-only) is already real."
+      - run: echo "Deploy step placeholder — wired up once droplet/Vercel hosting is in place. Gate (needs:[backend,frontend], main-only) is already real."
