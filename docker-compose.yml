@@ -1,0 +1,45 @@
+name: deskly
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: deskly-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-deskly}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-deskly_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-deskly}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - deskly_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-deskly} -d ${POSTGRES_DB:-deskly}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Separate instance so integration tests never touch dev data, and can
+  # truncate freely between test files without racing a developer's db:dev.
+  postgres-test:
+    image: postgres:16-alpine
+    container_name: deskly-postgres-test
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: deskly_test
+      POSTGRES_PASSWORD: deskly_test_password
+      POSTGRES_DB: deskly_test
+    ports:
+      - "${POSTGRES_TEST_PORT:-5433}:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U deskly_test -d deskly_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    profiles:
+      - test
+
+volumes:
+  deskly_postgres_data:

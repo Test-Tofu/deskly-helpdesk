@@ -1,0 +1,88 @@
+# End-to-end QA checklist
+
+Manual, repeatable pass against the **running app** (not the test suite —
+that's `npm run test:backend`). Run this after `npm run dev:db`,
+`prisma:migrate`, `prisma:seed`, and `npm run dev:backend` are all up.
+`scripts/verify-e2e.sh` automates the API-level checks below (`curl` +
+`jq`); items marked **[manual]** need a browser/Prisma Studio because
+they're about something the automated script can't assert on its own.
+
+Maps directly to `brief/definition-of-done.md`. Check each box; if a step
+fails, log it in `docs/decisions.md` or the final write-up under "what you
+checked and what you did not," rather than silently skipping it.
+
+## As a customer
+
+- [ ] 1. `POST /auth/signup` with a new email creates a new organization
+      and returns an access + refresh token. **[automated]**
+- [ ] 2. Log out (`/auth/logout` with the refresh token), then log back in
+      with `/auth/login`. **[automated]**
+- [ ] 2b. Request a password reset, grab the link from
+      `devResetLinks` in the response (no real email provider yet — see
+      `docs/decisions.md`), confirm it, log in with the new password, and
+      confirm the OLD password now fails. **[automated]**
+- [ ] 3. Invite flow: **not yet built this round** — see `docs/decisions.md`
+      §4 "what was cut." Revisit once the invite route lands.
+- [ ] 4–9. Tickets, AI drafts, billing: **not yet built this round.**
+- [ ] 10. Sign up twice with the SAME email, two different organization
+      names. Confirm the two organizations get different ids, and that
+      logging in afterward without a slug returns `409` with both
+      organizations listed as choices. **[automated]**
+- [ ] 11. Role enforcement (owner/admin-only actions refused for an
+      agent): **unit-tested** (`backend/test/unit/requireRole.test.ts`);
+      no HTTP route exercises it yet since invites/billing aren't built.
+
+## As the platform admin
+
+- [ ] 12. Log in at `/admin/auth/login` with the seeded admin
+      (`admin@deskly.dev` / see `prisma/seed.ts` output). Confirm a
+      *customer's* email+password gets `401` on this route, and the
+      admin's credentials get `401` on `/auth/login`. **[automated]**
+- [ ] 13. `GET /admin/organizations` lists every org with plan, seats
+      used, AI drafts used this month, and subscription status.
+      **[automated]**
+- [ ] 14. `GET /admin/organizations/:id` shows that org's users and
+      recent audit-log activity. **[automated]**
+- [ ] 15. `PATCH /admin/organizations/:id/limits` changes `aiDraftLimit`
+      or `seatLimit` and the new value is immediately visible on a
+      re-fetch. **[automated]**
+- [ ] 16. `PATCH /admin/organizations/:id/suspension` with
+      `{"suspended": true}`, then confirm a user from that org gets `403`
+      on `/auth/login` AND on `/me` with an access token issued *before*
+      the suspension (proves it's checked per-request, not just at
+      login). Re-enable and confirm access returns. **[automated]**
+- [ ] 17. AI settings (provider/model/on-off) from the panel: **not yet
+      built** — depends on the AI drafts feature landing first.
+- [ ] 18. `GET /admin/errors` shows recent error-level entries. Trigger
+      one by hitting a route that 500s (or insert an `AuditLog` row
+      directly, as the integration test does) and confirm it appears.
+      **[automated]**
+
+## As an engineer reading the work
+
+- [ ] 19. `AGENTS.md` "Running this locally" section, run verbatim on a
+      clean checkout, gets the app running and the tests passing.
+- [ ] 20. Push a branch, confirm `.github/workflows/ci.yml` runs and goes
+      green; confirm the `deploy` job only triggers on `main` and only
+      after `backend` passes.
+- [ ] 21. Force a 500 (e.g. temporarily throw inside a route) and confirm:
+      the client gets a generic message, no stack trace; `recordEvent`
+      writes exactly one `AuditLog` row and one log line, not a flood.
+- [ ] 22–25. See `docs/decisions.md` for the explained decisions, cuts,
+      and reasoning; see the required architecture diagram (TODO once
+      enough features exist to make it worth drawing — a diagram of
+      three endpoints is not informative).
+
+## Security spot-checks (feature 7)
+
+- [ ] Every mutating route rejects a malformed body with `400`, not `500`
+      (covered by the "rejects a weak password" / "rejects a malformed
+      email" tests, generalized by Zod validation on every route).
+- [ ] `helmet` + locked-down CORS are active: `curl -i` the API from a
+      disallowed `Origin` and confirm no `Access-Control-Allow-Origin`
+      echoes it back.
+- [ ] No response body ever contains a password hash, a JWT secret, or a
+      raw refresh token in an error message (grep the test output for
+      the string "Secret" / "passwordHash" to be sure nothing leaked).
+- [ ] 5 wrong-password attempts lock the account for 15 minutes, on both
+      `/auth/login` and `/admin/auth/login`.

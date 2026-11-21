@@ -1,0 +1,42 @@
+import { z } from "zod";
+
+// Fail fast and loud on a bad/missing env var instead of limping along with
+// `undefined` secrets (e.g. a JWT secret of "undefined" is a real failure
+// mode of process.env lookups done without validation).
+const envSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  PORT: z.coerce.number().int().positive().default(4000),
+
+  DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+
+  // Deliberately two independent secrets (see prisma/schema.prisma comment
+  // on PlatformAdmin): a leaked tenant secret must never let an attacker
+  // mint a working platform-admin token, and vice versa.
+  JWT_TENANT_ACCESS_SECRET: z.string().min(32, "JWT_TENANT_ACCESS_SECRET must be at least 32 chars"),
+  JWT_TENANT_REFRESH_SECRET: z.string().min(32, "JWT_TENANT_REFRESH_SECRET must be at least 32 chars"),
+  JWT_ADMIN_ACCESS_SECRET: z.string().min(32, "JWT_ADMIN_ACCESS_SECRET must be at least 32 chars"),
+  JWT_ADMIN_REFRESH_SECRET: z.string().min(32, "JWT_ADMIN_REFRESH_SECRET must be at least 32 chars"),
+
+  CORS_ORIGIN: z.string().min(1).default("http://localhost:5173"),
+
+  // No real email provider wired up yet (feature list allows showing the
+  // invite/reset link "on screen or in the logs" instead). This flag makes
+  // that an explicit, reviewable decision instead of a silent no-op.
+  EMAIL_DELIVERY: z.enum(["console", "none"]).default("console")
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+function loadEnv(): Env {
+  const parsed = envSchema.safeParse(process.env);
+  if (!parsed.success) {
+    // Intentionally not pino here: this fires before the logger exists, and
+    // must never be swallowed by a log level filter.
+    // eslint-disable-next-line no-console
+    console.error("Invalid environment configuration:", parsed.error.flatten().fieldErrors);
+    process.exit(1);
+  }
+  return parsed.data;
+}
+
+export const env = loadEnv();

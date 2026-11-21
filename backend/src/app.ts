@@ -1,0 +1,89 @@
+import Fastify, { type FastifyInstance, type FastifyError } from "fastify";
+import "./types.js";
+import { env } from "./env.js";
+import { registerSecurity } from "./plugins/security.js";
+import { registerAuthRoutes } from "./auth/routes.js";
+import { registerAdminAuthRoutes } from "./admin/authRoutes.js";
+import { registerAdminRoutes } from "./admin/routes.js";
+import { authenticate } from "./middleware/authenticate.js";
+import { recordEvent } from "./lib/auditLog.js";
+import { rawDb } from "./db.js";
+
+export async function buildApp(): Promise<FastifyInstance> {
+  const app = Fastify({
+    // Fastify builds its own pino instance from this config, rather than
+    // taking src/lib/logger.ts's instance directly, to avoid depending on
+    // a Fastify-version-specific "bring your own logger instance" API.
+    // Redaction config is duplicated intentionally — see lib/logger.ts.
+    logger:
+      env.NODE_ENV === "test"
+        ? false
+        : {
+            level: env.NODE_ENV === "production" ? "info" : "debug",
+            redact: {
+              paths: [
+                "req.headers.authorization",
+                "req.headers.cookie",
+                "req.body.password",
+                "req.body.newPassword",
+                "req.body.refreshToken"
+              ],
+              censor: "[redacted]"
+            }
+          }
+  });
+
+  await registerSecurity(app);
+
+  app.get("/health", async () => ({ status: "ok" }));
+
+  await registerAuthRoutes(app);
+  await registerAdminAuthRoutes(app);
+
+  // Registered via app.register() (not called directly) so Fastify gives it
+  // its own encapsulation context: the authenticateAdmin preHandler hook
+  // added inside registerAdminRoutes must apply ONLY to the admin routes
+  // registered in that same call, never leak onto /auth/*, /me, or any
+  // other route added to the root `app` instance.
+  await app.register(registerAdminRoutes);
+
+  // Example of a tenant-scoped route wiring, proving the authenticate()
+  // middleware end to end ahead of the ticket feature itself landing.
+  app.get("/me", { preHandler: authenticate }, async (req, reply) => {
+    const user = await rawDb.user.findUnique({
+      where: { id: req.tenantUser!.id },
+      select: { id: true, email: true, role: true, organizationId: true }
+    });
+    return reply.send({ user });
+  });
+
+  // Centralized error handler: this is the ONE place that decides what an
+  // error response looks like, so no route can accidentally leak a stack
+  // trace, a SQL fragment, or a secret to the client (feature 7: "return
+  // safe error messages"). Every 5xx here also fires exactly one alert via
+  // recordEvent -> the audit log the admin panel reads and (next feature)
+  // a deduped notification, never a flood of one-alert-per-request.
+  app.setErrorHandler(async (error: FastifyError, req, reply) => {
+    const statusCode = error.statusCode && error.statusCode < 500 ? error.statusCode : 500;
+
+    if (statusCode >= 500) {
+      await recordEvent({
+        level: "error",
+        message: `Unhandled error on ${req.method} ${req.url}`,
+        organizationId: req.tenantUser?.organizationId ?? null,
+        context: { err: error.message, stack: error.stack }
+      });
+      return reply.code(500).send({ error: "Something went wrong. Please try again." });
+    }
+
+    // Fastify's own validation errors (e.g. malformed JSON body) land here
+    // too; their .message is already safe/generic, not attacker-echoing.
+    return reply.code(statusCode).send({ error: error.message || "Request failed" });
+  });
+
+  app.setNotFoundHandler(async (_req, reply) => {
+    return reply.code(404).send({ error: "Not found" });
+  });
+
+  return app;
+}

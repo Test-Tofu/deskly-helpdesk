@@ -1,0 +1,254 @@
+// Deskly data model.
+//
+// Tenancy decision (documented in docs/decisions.md #1): tenant users and the
+// Deskly platform-admin team are DIFFERENT models, not one User table with an
+// "admin" role sitting next to "owner"/"admin"/"agent". Reasons:
+//   1. definition-of-done.md #12 requires the admin login to be "separate from
+//      customer logins" — a shared table makes that a runtime check (easy to
+//      forget on one route) instead of a structural fact (impossible to get
+//      the wrong token type past the type checker).
+//   2. The org-scoped role ALSO needs a value literally named "admin" (owner /
+///     admin / agent, per the feature list). Reusing that word for the
+//      platform role is a collision waiting to confuse a future reader of the
+//      code ("admin" the org role vs "admin" the platform role).
+//   3. JWTs for the two are signed with different secrets and carry a
+//      different `typ` claim (see src/auth/jwt.ts), so a tenant token can
+//      never be replayed against an admin-only route even if a route guard
+//      is missing — the verify step itself rejects it.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum OrgRole {
+  OWNER
+  ADMIN
+  AGENT
+}
+
+enum SubscriptionPlan {
+  FREE
+  PRO
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAST_DUE
+  CANCELED
+}
+
+enum TicketStatus {
+  OPEN
+  PENDING
+  RESOLVED
+  CLOSED
+}
+
+model Organization {
+  id        String   @id @default(uuid())
+  name      String
+  // Slug exists to resolve login ambiguity: the same email can belong to
+  // TWO different organizations (definition-of-done.md #10 requires a
+  // second signup to stay fully separate from the first, which means email
+  // is unique per-org, not globally — see the @@unique on User below). If
+  // a login's email matches more than one org, the API returns 409 with
+  // the list of {slug, name} candidates and asks the client to resend the
+  // request with organizationSlug set. Documented in docs/decisions.md #2.
+  slug      String   @unique
+  suspended Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  plan               SubscriptionPlan   @default(FREE)
+  subscriptionStatus SubscriptionStatus @default(ACTIVE)
+  seatLimit          Int                @default(3)
+  aiDraftLimit       Int                @default(50)
+
+  users      User[]
+  tickets    Ticket[]
+  invites    Invite[]
+  aiUsage    AiUsageEvent[]
+  auditLogs  AuditLog[]
+
+  @@map("organizations")
+}
+
+model User {
+  id                String    @id @default(uuid())
+  organizationId    String
+  organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  email             String
+  passwordHash      String
+  role              OrgRole   @default(AGENT)
+
+  failedLoginCount  Int       @default(0)
+  lockedUntil       DateTime?
+
+  passwordResetTokenHash String?
+  passwordResetExpiresAt DateTime?
+
+  refreshTokens     RefreshToken[]
+  comments          Comment[]
+  ticketsCreated    Ticket[]   @relation("TicketCreatedBy")
+
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  // Email is only unique WITHIN an organization — the same person's email
+  // can exist in two different orgs as two independent accounts. This is
+  // what makes "a second signup stays completely separate from the first"
+  // (definition-of-done.md #10) true by constraint, not by convention.
+  @@unique([organizationId, email])
+  @@index([organizationId])
+  @@map("users")
+}
+
+// Platform team login. Deliberately has no organizationId and no OrgRole —
+// see the schema-level comment above.
+model PlatformAdmin {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+
+  failedLoginCount Int       @default(0)
+  lockedUntil      DateTime?
+
+  refreshTokens    AdminRefreshToken[]
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@map("platform_admins")
+}
+
+// Refresh tokens are stored hashed (never the raw token) so a DB leak alone
+// doesn't hand out working sessions, and so a single token can be revoked
+// (logout, password reset, lockout) without invalidating every session.
+model RefreshToken {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash   String   @unique
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  createdAt   DateTime @default(now())
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model AdminRefreshToken {
+  id          String   @id @default(uuid())
+  adminId     String
+  admin       PlatformAdmin @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  tokenHash   String   @unique
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  createdAt   DateTime @default(now())
+
+  @@index([adminId])
+  @@map("admin_refresh_tokens")
+}
+
+model Invite {
+  id             String    @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  email          String
+  role           OrgRole
+  tokenHash      String    @unique
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  invitedByUserId String
+
+  createdAt      DateTime  @default(now())
+
+  @@index([organizationId])
+  @@map("invites")
+}
+
+model Ticket {
+  id             String       @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  subject        String
+  status         TicketStatus @default(OPEN)
+
+  createdByUserId String
+  createdBy       User        @relation("TicketCreatedBy", fields: [createdByUserId], references: [id])
+
+  comments       Comment[]
+  aiUsage        AiUsageEvent[]
+
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organizationId])
+  @@map("tickets")
+}
+
+model Comment {
+  id        String   @id @default(uuid())
+  ticketId  String
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  authorUserId String
+  author       User  @relation(fields: [authorUserId], references: [id])
+
+  body      String
+  isAiDraft Boolean  @default(false)
+
+  createdAt DateTime @default(now())
+
+  @@index([ticketId])
+  @@map("comments")
+}
+
+// Per-draft usage record — this is what plan-limit counting and the admin
+// panel's "usage" view both read from, so cost/limit logic has one source
+// of truth instead of a derived counter that can drift.
+model AiUsageEvent {
+  id             String   @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  ticketId       String?
+  ticket         Ticket?  @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+
+  provider       String
+  model          String
+  succeeded      Boolean
+  promptTokens   Int      @default(0)
+  completionTokens Int    @default(0)
+  estimatedCostUsdCents Int @default(0)
+
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, createdAt])
+  @@map("ai_usage_events")
+}
+
+// Structured, redacted error/event log the admin panel's "recent errors"
+// view reads from. Separate from AiUsageEvent so a billing accounting table
+// never doubles as the error-alerting table.
+model AuditLog {
+  id             String   @id @default(uuid())
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+
+  level          String   // "info" | "warn" | "error"
+  message        String
+  context        Json?    // redacted before write — see src/lib/logger.ts
+
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([level, createdAt])
+  @@map("audit_logs")
+}

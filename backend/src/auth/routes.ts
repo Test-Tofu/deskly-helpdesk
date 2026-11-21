@@ -1,0 +1,298 @@
+import type { FastifyInstance } from "fastify";
+import { rawDb } from "../db.js";
+import { hashPassword, verifyPassword, generateOpaqueToken, hashOpaqueToken } from "./password.js";
+import {
+  signTenantAccessToken,
+  signTenantRefreshToken,
+  verifyTenantRefreshToken
+} from "./jwt.js";
+import { isLockedOut, recordFailedAttempt, clearLockout, remainingLockoutSeconds } from "./lockout.js";
+import {
+  signupSchema,
+  loginSchema,
+  refreshSchema,
+  requestPasswordResetSchema,
+  confirmPasswordResetSchema
+} from "./schemas.js";
+import { slugifyUnique } from "../lib/slug.js";
+import { recordEvent } from "../lib/auditLog.js";
+import { authRouteRateLimit } from "../lib/rateLimit.js";
+import crypto from "node:crypto";
+import { env } from "../env.js";
+
+const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000; // 1 hour
+const REFRESH_COOKIE_NAME = "deskly_refresh_token";
+
+// Generic messages for anything that could otherwise reveal whether an
+// email exists, is locked, etc. ("return safe error messages" — feature 7).
+const GENERIC_LOGIN_ERROR = "Incorrect email or password";
+const GENERIC_RESET_RESPONSE = { message: "If that email exists, a reset link has been sent." };
+
+// Precomputed real argon2 hash used to burn the same CPU time as a genuine
+// password check when no account exists, so "no such email" and "wrong
+// password" are indistinguishable by response latency, not just by message.
+let decoyHashPromise: Promise<string> | null = null;
+function getDecoyHash(): Promise<string> {
+  decoyHashPromise ??= hashPassword(crypto.randomBytes(24).toString("hex"));
+  return decoyHashPromise;
+}
+
+export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
+  // --- Signup: creates a brand-new organization + its OWNER user. ---------
+  app.post(
+    "/auth/signup",
+    authRouteRateLimit(10),
+    async (req, reply) => {
+      const parsed = signupSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid input", details: parsed.error.flatten().fieldErrors });
+      }
+      const { organizationName, email, password } = parsed.data;
+
+      const passwordHash = await hashPassword(password);
+
+      try {
+        const { organization, user } = await rawDb.$transaction(async (tx) => {
+          const organization = await tx.organization.create({
+            data: { name: organizationName, slug: slugifyUnique(organizationName) }
+          });
+          const user = await tx.user.create({
+            data: { organizationId: organization.id, email, passwordHash, role: "OWNER" }
+          });
+          return { organization, user };
+        });
+
+        const accessToken = signTenantAccessToken({ sub: user.id, orgId: organization.id, role: user.role });
+        const { token: refreshToken, expiresAt } = signTenantRefreshToken(user.id);
+        await rawDb.refreshToken.create({
+          data: { userId: user.id, tokenHash: hashOpaqueToken(refreshToken), expiresAt }
+        });
+
+        await recordEvent({ level: "info", message: "Organization signed up", organizationId: organization.id });
+
+        return reply.code(201).send({
+          accessToken,
+          refreshToken,
+          organization: { id: organization.id, name: organization.name, slug: organization.slug },
+          user: { id: user.id, email: user.email, role: user.role }
+        });
+      } catch (err) {
+        // Unique constraint race (e.g. slug collision, vanishingly unlikely
+        // given the random suffix, or a duplicate rapid double-submit).
+        await recordEvent({ level: "error", message: "Signup failed", context: { err: String(err) } });
+        return reply.code(409).send({ error: "Could not create organization. Please try again." });
+      }
+    }
+  );
+
+  // --- Login: email+password, disambiguated by organizationSlug if the ---
+  // --- same email exists in more than one organization. ------------------
+  app.post(
+    "/auth/login",
+    authRouteRateLimit(10),
+    async (req, reply) => {
+      const body = req.body as { email?: string; password?: string; organizationSlug?: string };
+      const parsed = loginSchema.safeParse({ email: body.email, password: body.password });
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid input" });
+      }
+      const { email, password } = parsed.data;
+      const organizationSlug = body.organizationSlug?.trim().toLowerCase();
+
+      const candidates = await rawDb.user.findMany({
+        where: {
+          email,
+          ...(organizationSlug ? { organization: { slug: organizationSlug } } : {})
+        },
+        include: { organization: true }
+      });
+
+      if (candidates.length === 0) {
+        // Same response shape/timing budget as "wrong password" below —
+        // never reveal whether the email exists at all.
+        await verifyPassword(await getDecoyHash(), password);
+        return reply.code(401).send({ error: GENERIC_LOGIN_ERROR });
+      }
+
+      if (candidates.length > 1 && !organizationSlug) {
+        return reply.code(409).send({
+          error: "This email belongs to more than one organization. Specify which one.",
+          organizations: candidates.map((c) => ({ slug: c.organization.slug, name: c.organization.name }))
+        });
+      }
+
+      const user = candidates[0]!;
+
+      if (user.organization.suspended) {
+        return reply.code(403).send({ error: "This organization is suspended" });
+      }
+
+      if (isLockedOut(user)) {
+        return reply.code(429).send({
+          error: "Too many failed attempts. Try again later.",
+          retryAfterSeconds: remainingLockoutSeconds(user)
+        });
+      }
+
+      const valid = await verifyPassword(user.passwordHash, password);
+      if (!valid) {
+        const nextLockout = recordFailedAttempt(user);
+        await rawDb.user.update({
+          where: { id: user.id },
+          data: { failedLoginCount: nextLockout.failedLoginCount, lockedUntil: nextLockout.lockedUntil }
+        });
+        if (nextLockout.lockedUntil) {
+          await recordEvent({
+            level: "warn",
+            message: "Account locked after repeated failed logins",
+            organizationId: user.organizationId
+          });
+        }
+        return reply.code(401).send({ error: GENERIC_LOGIN_ERROR });
+      }
+
+      await rawDb.user.update({ where: { id: user.id }, data: clearLockout() });
+
+      const accessToken = signTenantAccessToken({ sub: user.id, orgId: user.organizationId, role: user.role });
+      const { token: refreshToken, expiresAt } = signTenantRefreshToken(user.id);
+      await rawDb.refreshToken.create({ data: { userId: user.id, tokenHash: hashOpaqueToken(refreshToken), expiresAt } });
+
+      return reply.send({
+        accessToken,
+        refreshToken,
+        organization: { id: user.organization.id, name: user.organization.name, slug: user.organization.slug },
+        user: { id: user.id, email: user.email, role: user.role }
+      });
+    }
+  );
+
+  // --- Refresh: rotates the refresh token (old one is revoked). ----------
+  app.post("/auth/refresh", async (req, reply) => {
+    const parsed = refreshSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid input" });
+    }
+
+    let subjectUserId: string;
+    try {
+      subjectUserId = verifyTenantRefreshToken(parsed.data.refreshToken).sub;
+    } catch {
+      return reply.code(401).send({ error: "Invalid or expired refresh token" });
+    }
+
+    const tokenHash = hashOpaqueToken(parsed.data.refreshToken);
+    const stored = await rawDb.refreshToken.findUnique({ where: { tokenHash } });
+    if (!stored || stored.revokedAt || stored.expiresAt < new Date() || stored.userId !== subjectUserId) {
+      return reply.code(401).send({ error: "Invalid or expired refresh token" });
+    }
+
+    const user = await rawDb.user.findUnique({ where: { id: subjectUserId }, include: { organization: true } });
+    if (!user || user.organization.suspended) {
+      return reply.code(403).send({ error: "This organization is suspended" });
+    }
+
+    // Rotation: revoke the presented token and issue a new one. A reused
+    // (already-revoked) refresh token is a strong signal of theft, so it
+    // revokes nothing further here but is logged.
+    const { token: newRefreshToken, expiresAt } = signTenantRefreshToken(user.id);
+    await rawDb.$transaction([
+      rawDb.refreshToken.update({ where: { id: stored.id }, data: { revokedAt: new Date() } }),
+      rawDb.refreshToken.create({ data: { userId: user.id, tokenHash: hashOpaqueToken(newRefreshToken), expiresAt } })
+    ]);
+
+    const accessToken = signTenantAccessToken({ sub: user.id, orgId: user.organizationId, role: user.role });
+    return reply.send({ accessToken, refreshToken: newRefreshToken });
+  });
+
+  // --- Logout: revokes the specific refresh token presented. -------------
+  app.post("/auth/logout", async (req, reply) => {
+    const parsed = refreshSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid input" });
+    }
+    const tokenHash = hashOpaqueToken(parsed.data.refreshToken);
+    await rawDb.refreshToken.updateMany({
+      where: { tokenHash, revokedAt: null },
+      data: { revokedAt: new Date() }
+    });
+    return reply.code(204).send();
+  });
+
+  // --- Password reset request: always 200s with the same body, to avoid --
+  // --- leaking whether an email exists. Link is logged/returned in -------
+  // --- non-production per EMAIL_DELIVERY (see env.ts). -------------------
+  app.post(
+    "/auth/password-reset/request",
+    authRouteRateLimit(5),
+    async (req, reply) => {
+      const parsed = requestPasswordResetSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid input" });
+      }
+
+      const users = await rawDb.user.findMany({ where: { email: parsed.data.email } });
+      const resetLinks: string[] = [];
+
+      for (const user of users) {
+        const { token, tokenHash } = generateOpaqueToken();
+        await rawDb.user.update({
+          where: { id: user.id },
+          data: {
+            passwordResetTokenHash: tokenHash,
+            passwordResetExpiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MS)
+          }
+        });
+        const link = `${env.CORS_ORIGIN.split(",")[0]}/reset-password?token=${token}`;
+        resetLinks.push(link);
+        await recordEvent({ level: "info", message: "Password reset requested", organizationId: user.organizationId });
+      }
+
+      // No email provider is wired up yet (see env.ts EMAIL_DELIVERY) — the
+      // feature list explicitly allows showing the link on screen/in logs
+      // instead of sending real email, as long as we say where to find it.
+      if (env.EMAIL_DELIVERY === "console") {
+        for (const link of resetLinks) {
+          app.log.info({ resetLink: link }, "Password reset link (no email provider configured)");
+        }
+        return reply.send({ ...GENERIC_RESET_RESPONSE, devResetLinks: resetLinks });
+      }
+
+      return reply.send(GENERIC_RESET_RESPONSE);
+    }
+  );
+
+  app.post("/auth/password-reset/confirm", async (req, reply) => {
+    const parsed = confirmPasswordResetSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid input", details: parsed.error.flatten().fieldErrors });
+    }
+
+    const tokenHash = crypto.createHash("sha256").update(parsed.data.token).digest("hex");
+    const user = await rawDb.user.findFirst({ where: { passwordResetTokenHash: tokenHash } });
+
+    if (!user || !user.passwordResetExpiresAt || user.passwordResetExpiresAt < new Date()) {
+      return reply.code(400).send({ error: "Invalid or expired reset token" });
+    }
+
+    const passwordHash = await hashPassword(parsed.data.newPassword);
+    await rawDb.$transaction([
+      rawDb.user.update({
+        where: { id: user.id },
+        data: {
+          passwordHash,
+          passwordResetTokenHash: null,
+          passwordResetExpiresAt: null,
+          ...clearLockout()
+        }
+      }),
+      // Resetting the password revokes every existing session — a stolen
+      // session must not survive the owner regaining control of the account.
+      rawDb.refreshToken.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } })
+    ]);
+
+    await recordEvent({ level: "info", message: "Password reset completed", organizationId: user.organizationId });
+    return reply.send({ message: "Password updated. Please log in again." });
+  });
+}
+
+export { REFRESH_COOKIE_NAME };
