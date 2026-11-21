@@ -1,0 +1,293 @@
+import { useCallback, useEffect, useState } from "react";
+import { useParams, Link } from "react-router-dom";
+import { AppShell } from "../components/AppShell.js";
+import { PageHeader } from "../components/PageHeader.js";
+import { Button } from "../components/Button.js";
+import { Alert } from "../components/Alert.js";
+import { Badge } from "../components/Badge.js";
+import { Modal } from "../components/Modal.js";
+import { TextField } from "../components/TextField.js";
+import { AdminCreateUserForm } from "../components/AdminCreateUserForm.js";
+import { adminNavItems } from "../components/Sidebar.js";
+import {
+  getOrganization,
+  updateOrganizationLimits,
+  setOrganizationSuspension,
+  changeUserRole,
+  listOrganizationInvites,
+  ApiError,
+  type AdminOrganizationDetail,
+  type AdminInvite,
+  type OrgRole
+} from "../lib/admin.js";
+import { loadSession } from "../lib/tokens.js";
+
+function statusBadge(org: AdminOrganizationDetail) {
+  if (org.suspended) return <Badge variant="danger">Suspended</Badge>;
+  if (org.subscriptionStatus === "PAST_DUE") return <Badge variant="warning">Past due</Badge>;
+  if (org.subscriptionStatus === "CANCELED") return <Badge variant="neutral">Canceled</Badge>;
+  return <Badge variant="success">Active</Badge>;
+}
+
+/**
+ * Platform admin's view into ONE organization — the answer to "an admin
+ * can grant owners and take away owners" and "an admin can create an
+ * agent for that organization" (docs/decisions.md): a role selector per
+ * user (any role, including OWNER — the admin isn't bound by the
+ * same-org escalation rule tenant owners/admins are) and a "Create user"
+ * button that creates an account directly in THIS org, not the admin's
+ * own (platform admins have no organization of their own at all — see
+ * the PlatformAdmin model comment in prisma/schema.prisma).
+ */
+export function AdminOrgDetailPage() {
+  const { id } = useParams<{ id: string }>();
+  const accessToken = loadSession()?.accessToken ?? "";
+
+  const [org, setOrg] = useState<AdminOrganizationDetail | null>(null);
+  const [invites, setInvites] = useState<AdminInvite[]>([]);
+  const [notFound, setNotFound] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [devInviteLink, setDevInviteLink] = useState<string | null>(null);
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [seatLimitInput, setSeatLimitInput] = useState("");
+  const [aiDraftLimitInput, setAiDraftLimitInput] = useState("");
+  const [isSavingLimits, setIsSavingLimits] = useState(false);
+  const [isTogglingSuspension, setIsTogglingSuspension] = useState(false);
+
+  const load = useCallback(() => {
+    if (!id) return;
+    setError(null);
+    Promise.all([getOrganization(accessToken, id), listOrganizationInvites(accessToken, id)])
+      .then(([detail, pendingInvites]) => {
+        setOrg(detail.organization);
+        setSeatLimitInput(String(detail.organization.seatLimit));
+        setAiDraftLimitInput(String(detail.organization.aiDraftLimit));
+        setInvites(pendingInvites);
+      })
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 404) {
+          setNotFound(true);
+        } else {
+          setError(err instanceof Error ? err.message : "Could not load this organization.");
+        }
+      });
+  }, [accessToken, id]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function handleRoleChange(userId: string, role: OrgRole) {
+    if (!id) return;
+    setError(null);
+    try {
+      await changeUserRole(accessToken, id, userId, role);
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not change that user's role.");
+    }
+  }
+
+  async function handleSaveLimits() {
+    if (!id) return;
+    setIsSavingLimits(true);
+    setError(null);
+    try {
+      const updated = await updateOrganizationLimits(accessToken, id, {
+        seatLimit: Number(seatLimitInput),
+        aiDraftLimit: Number(aiDraftLimitInput)
+      });
+      setOrg((prev) => (prev ? { ...prev, ...updated } : prev));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save limits.");
+    } finally {
+      setIsSavingLimits(false);
+    }
+  }
+
+  async function handleToggleSuspension() {
+    if (!id || !org) return;
+    setIsTogglingSuspension(true);
+    setError(null);
+    try {
+      const updated = await setOrganizationSuspension(accessToken, id, !org.suspended);
+      setOrg((prev) => (prev ? { ...prev, ...updated } : prev));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not change suspension state.");
+    } finally {
+      setIsTogglingSuspension(false);
+    }
+  }
+
+  if (notFound) {
+    return (
+      <AppShell navItems={adminNavItems}>
+        <PageHeader title="Organization not found" />
+        <Alert variant="error">This organization doesn&rsquo;t exist.</Alert>
+        <Link to="/admin" className="mt-4 inline-block text-sm font-medium text-deskly-600 hover:text-deskly-700">
+          &larr; Back to organizations
+        </Link>
+      </AppShell>
+    );
+  }
+
+  return (
+    <AppShell navItems={adminNavItems}>
+      <Link to="/admin" className="mb-4 inline-block text-sm font-medium text-deskly-600 hover:text-deskly-700">
+        &larr; Back to organizations
+      </Link>
+
+      {error ? (
+        <div className="mb-4">
+          <Alert variant="error">{error}</Alert>
+        </div>
+      ) : null}
+      {devInviteLink ? (
+        <div className="mb-4">
+          <Alert variant="info">
+            User created. No email provider is wired up yet, so here's the link directly:{" "}
+            <span className="break-all font-mono text-xs">{devInviteLink}</span>
+          </Alert>
+        </div>
+      ) : null}
+
+      {!org ? (
+        <p className="text-sm text-slate-400">Loading…</p>
+      ) : (
+        <>
+          <PageHeader
+            title={org.name}
+            subtitle={`${org.slug} · ${org.plan} plan`}
+            actions={
+              <>
+                {statusBadge(org)}
+                <Button
+                  variant="secondary"
+                  onClick={() => void handleToggleSuspension()}
+                  isLoading={isTogglingSuspension}
+                >
+                  {org.suspended ? "Resume organization" : "Suspend organization"}
+                </Button>
+              </>
+            }
+          />
+
+          <div className="grid gap-6 lg:grid-cols-[1fr_280px]">
+            <div className="flex flex-col gap-4">
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+                <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
+                  <h2 className="text-sm font-semibold text-slate-700">Users</h2>
+                  <Button onClick={() => setIsCreateOpen(true)}>Create user</Button>
+                </div>
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs font-medium uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th className="px-5 py-3">Email</th>
+                      <th className="px-5 py-3">Role</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {org.users.map((user) => (
+                      <tr key={user.id}>
+                        <td className="px-5 py-3 text-slate-900">{user.email}</td>
+                        <td className="px-5 py-3">
+                          <select
+                            aria-label={`Role for ${user.email}`}
+                            value={user.role}
+                            onChange={(e) => void handleRoleChange(user.id, e.target.value as OrgRole)}
+                            className="w-32 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 outline-none transition focus:border-deskly-500 focus:ring-2 focus:ring-deskly-500/40"
+                          >
+                            <option value="OWNER">Owner</option>
+                            <option value="ADMIN">Admin</option>
+                            <option value="AGENT">Agent</option>
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                    {org.users.length === 0 ? (
+                      <tr>
+                        <td colSpan={2} className="px-5 py-6 text-center text-slate-400">
+                          No users yet.
+                        </td>
+                      </tr>
+                    ) : null}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+                <h2 className="border-b border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700">
+                  Pending invites
+                </h2>
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs font-medium uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th className="px-5 py-3">Email</th>
+                      <th className="px-5 py-3">Role</th>
+                      <th className="px-5 py-3">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {invites.map((invite) => (
+                      <tr key={invite.id}>
+                        <td className="px-5 py-3 text-slate-900">{invite.email}</td>
+                        <td className="px-5 py-3">
+                          <Badge variant="neutral">{invite.role}</Badge>
+                        </td>
+                        <td className="px-5 py-3">
+                          {invite.expired ? <Badge variant="warning">Expired</Badge> : <Badge variant="success">Pending</Badge>}
+                        </td>
+                      </tr>
+                    ))}
+                    {invites.length === 0 ? (
+                      <tr>
+                        <td colSpan={3} className="px-5 py-6 text-center text-slate-400">
+                          No pending invites.
+                        </td>
+                      </tr>
+                    ) : null}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <h2 className="text-sm font-semibold text-slate-700">Plan limits</h2>
+              <TextField
+                label="Seat limit"
+                type="number"
+                min={1}
+                value={seatLimitInput}
+                onChange={(e) => setSeatLimitInput(e.target.value)}
+              />
+              <TextField
+                label="AI drafts / month"
+                type="number"
+                min={0}
+                value={aiDraftLimitInput}
+                onChange={(e) => setAiDraftLimitInput(e.target.value)}
+              />
+              <Button onClick={() => void handleSaveLimits()} isLoading={isSavingLimits} className="mt-1 w-full">
+                Save limits
+              </Button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {isCreateOpen && id ? (
+        <Modal title="Create user" onClose={() => setIsCreateOpen(false)}>
+          <AdminCreateUserForm
+            accessToken={accessToken}
+            organizationId={id}
+            onCreated={(result) => {
+              setIsCreateOpen(false);
+              setDevInviteLink(result.devInviteLink ?? null);
+              load();
+            }}
+          />
+        </Modal>
+      ) : null}
+    </AppShell>
+  );
+}

@@ -4,6 +4,8 @@ import { rawDb } from "../db.js";
 import { authenticateAdmin } from "../middleware/authenticateAdmin.js";
 import { recordEvent } from "../lib/auditLog.js";
 import { startOfCurrentMonth } from "../lib/time.js";
+import { createInvite, withOrgLock } from "../invites/service.js";
+import { env } from "../env.js";
 
 /**
  * Platform admin panel API. Every route here legitimately needs
@@ -110,6 +112,138 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
       context: { adminId: req.platformAdmin?.id }
     });
     return reply.send({ organization: org });
+  });
+
+  // Platform admin is the platform's highest authority over organization
+  // membership: it can promote/demote OWNER itself (something no one
+  // inside an org can do to themselves or each other — see
+  // src/invites/routes.ts's ADMIN-cannot-grant-ADMIN guard, which has no
+  // equivalent restriction here) and can create a user directly inside
+  // ANY organization, not just its own. These two routes are the admin
+  // panel's answer to "an admin can grant owners and take away owners"
+  // and "an admin can create an agent for that organization" — see
+  // docs/decisions.md.
+  const changeRoleSchema = z.object({ role: z.enum(["OWNER", "ADMIN", "AGENT"]) });
+  app.patch("/admin/organizations/:id/users/:userId/role", async (req, reply) => {
+    const { id, userId } = req.params as { id: string; userId: string };
+    const parsed = changeRoleSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid input", details: parsed.error.flatten().fieldErrors });
+    }
+
+    // The "zero owners" check below and the write must be atomic against
+    // every OTHER concurrent role change for this org, not just this one
+    // request's own two steps — two owners A and B each being demoted at
+    // the same moment would each independently count "the other one" as
+    // still OWNER and both pass, leaving zero. Same class of race as
+    // invites' seat-limit check (decision #9), same fix: one Postgres
+    // advisory lock per organization, via the shared withOrgLock() —
+    // caught in review, not caught by the first version of this route.
+    const outcome = await withOrgLock(id, async (tx) => {
+      const user = await tx.user.findFirst({ where: { id: userId, organizationId: id } });
+      if (!user) {
+        return { ok: false as const, status: 404 as const, error: "User not found in this organization" };
+      }
+
+      // An organization must always have at least one OWNER — demoting
+      // the last one would leave owner-only actions (billing, inviting
+      // an admin) with no one able to perform them. Promoting someone
+      // else to OWNER in the same request isn't required here: just
+      // demote a DIFFERENT user, or promote a new owner first.
+      if (user.role === "OWNER" && parsed.data.role !== "OWNER") {
+        const otherOwners = await tx.user.count({ where: { organizationId: id, role: "OWNER", id: { not: userId } } });
+        if (otherOwners === 0) {
+          return {
+            ok: false as const,
+            status: 409 as const,
+            error: "This organization would be left with no owner. Promote someone else to owner first."
+          };
+        }
+      }
+
+      const updated = await tx.user.update({ where: { id: userId }, data: { role: parsed.data.role } });
+      return { ok: true as const, previousRole: user.role, updated };
+    });
+
+    if (!outcome.ok) {
+      return reply.code(outcome.status).send({ error: outcome.error });
+    }
+
+    await recordEvent({
+      level: "info",
+      message: `Platform admin changed ${outcome.updated.email}'s role from ${outcome.previousRole} to ${outcome.updated.role}`,
+      organizationId: id,
+      context: { adminId: req.platformAdmin?.id, userId }
+    });
+
+    return reply.send({ user: { id: outcome.updated.id, email: outcome.updated.email, role: outcome.updated.role } });
+  });
+
+  const adminCreateInviteSchema = z.object({
+    email: z.string().trim().toLowerCase().email().max(254),
+    role: z.enum(["OWNER", "ADMIN", "AGENT"])
+  });
+  app.post("/admin/organizations/:id/invites", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = adminCreateInviteSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid input", details: parsed.error.flatten().fieldErrors });
+    }
+
+    const org = await rawDb.organization.findUnique({ where: { id } });
+    if (!org) {
+      return reply.code(404).send({ error: "Organization not found" });
+    }
+
+    // Same seat-limit/duplicate-member/duplicate-invite checks, same
+    // per-org lock, as the tenant-side invite flow (src/invites/service.ts)
+    // — a platform admin creating a user still occupies a real seat, it
+    // doesn't bypass the org's plan. If the org is already full, the
+    // admin's existing "raise seatLimit" route handles that first.
+    const outcome = await createInvite({
+      organizationId: id,
+      email: parsed.data.email,
+      role: parsed.data.role,
+      invitedBy: { adminId: req.platformAdmin!.id }
+    });
+
+    if (!outcome.ok) {
+      return reply.code(outcome.status).send({ error: outcome.error });
+    }
+
+    await recordEvent({
+      level: "info",
+      message: `Platform admin invited ${parsed.data.email} as ${parsed.data.role}`,
+      organizationId: id,
+      context: { adminId: req.platformAdmin?.id }
+    });
+
+    const response: { invite: typeof outcome.invite; devInviteLink?: string } = { invite: outcome.invite };
+    const link = `${env.CORS_ORIGIN.split(",")[0]}/accept-invite?token=${outcome.token}`;
+    if (env.EMAIL_DELIVERY === "console") {
+      app.log.info({ inviteLink: link }, "Invite link (no email provider configured)");
+      response.devInviteLink = link;
+    }
+
+    return reply.code(201).send(response);
+  });
+
+  app.get("/admin/organizations/:id/invites", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const invites = await rawDb.invite.findMany({
+      where: { organizationId: id, acceptedAt: null },
+      orderBy: { createdAt: "desc" }
+    });
+    return reply.send({
+      invites: invites.map((i) => ({
+        id: i.id,
+        email: i.email,
+        role: i.role,
+        expiresAt: i.expiresAt,
+        createdAt: i.createdAt,
+        expired: i.expiresAt < new Date()
+      }))
+    });
   });
 
   // DoD #18: recent errors and alerts.

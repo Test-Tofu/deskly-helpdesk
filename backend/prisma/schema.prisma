@@ -188,7 +188,17 @@ model Invite {
   tokenHash      String    @unique
   expiresAt      DateTime
   acceptedAt     DateTime?
-  invitedByUserId String
+
+  // Exactly one of these two is set, never both — enforced in
+  // src/invites/service.ts, not at the database level (same reason
+  // invitedByUserId never had a @relation: a plain id column, not an FK,
+  // since the two possible "inviter" tables, User and PlatformAdmin, are
+  // deliberately unrelated models — see schema comment on PlatformAdmin).
+  // A tenant owner/admin inviting into their OWN org sets invitedByUserId;
+  // a platform admin inviting into ANY org (the platform's highest
+  // authority, not bound to one organization) sets invitedByAdminId.
+  invitedByUserId  String?
+  invitedByAdminId String?
 
   createdAt      DateTime  @default(now())
 
