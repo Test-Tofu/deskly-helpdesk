@@ -4,7 +4,7 @@ export interface LoginSuccess {
   accessToken: string;
   refreshToken: string;
   organization: { id: string; name: string; slug: string };
-  user: { id: string; email: string; role: "OWNER" | "ADMIN" | "AGENT" };
+  user: { id: string; email: string; role: "OWNER" | "AGENT" };
 }
 
 export interface OrganizationChoice {
@@ -76,7 +76,7 @@ export async function login(params: {
 }
 
 export interface MeResponse {
-  user: { id: string; email: string; role: "OWNER" | "ADMIN" | "AGENT"; organizationId: string };
+  user: { id: string; email: string; role: "OWNER" | "AGENT"; organizationId: string };
 }
 
 export type MeResult = { status: "ok"; data: MeResponse } | { status: "unauthorized" } | { status: "network_error" };

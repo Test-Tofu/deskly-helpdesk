@@ -12,11 +12,11 @@ interface AdminCreateUserFormProps {
 }
 
 /**
- * The platform admin's version of "invite a teammate" — unlike the tenant
- * owner/admin flow (InviteTeammateForm.tsx), every role including OWNER is
- * offered: the admin is the platform's highest authority, not bound by the
- * same-org privilege-escalation rule that stops a tenant ADMIN from
- * minting another ADMIN (see docs/decisions.md).
+ * The platform admin's version of "invite a teammate" — unlike the
+ * tenant-owner flow (InviteTeammateForm.tsx), OWNER is offered too: the
+ * admin is the platform's highest authority and can grant an org's
+ * highest role, which a tenant owner can never grant to someone else
+ * (see docs/decisions.md).
  */
 export function AdminCreateUserForm({ accessToken, organizationId, onCreated }: AdminCreateUserFormProps) {
   const [email, setEmail] = useState("");
@@ -51,7 +51,6 @@ export function AdminCreateUserForm({ accessToken, organizationId, onCreated }: 
       />
       <Select label="Role" value={role} onChange={(e) => setRole(e.target.value as OrgRole)}>
         <option value="AGENT">Agent</option>
-        <option value="ADMIN">Admin</option>
         <option value="OWNER">Owner</option>
       </Select>
       <Button type="submit" isLoading={isSubmitting} className="mt-1 w-full">

@@ -1,6 +1,12 @@
 import { API_URL } from "./config.js";
 
-export type InvitableRole = "ADMIN" | "AGENT";
+// An invite's role is "OWNER" | "AGENT" — not just AGENT — because
+// /invites/accept is shared by both the tenant-owner invite flow below
+// (always AGENT, see createInvite()) and the platform admin's
+// organization-scoped invite flow (lib/admin.ts's createOrganizationInvite,
+// which can grant OWNER too). This type describes what an accepted invite
+// CAN carry, not what this file's own createInvite() offers.
+export type InvitableRole = "OWNER" | "AGENT";
 
 export interface Invite {
   id: string;
@@ -51,9 +57,10 @@ export async function listInvites(accessToken: string): Promise<Invite[]> {
   return body.invites;
 }
 
+/** Always grants AGENT — OWNER is never self-service for a tenant owner (decision #11); only the platform admin can grant it. */
 export async function createInvite(
   accessToken: string,
-  input: { email: string; role: InvitableRole }
+  input: { email: string }
 ): Promise<{ invite: Invite; devInviteLink?: string }> {
   const body = (await authedFetch("/invites", accessToken, {
     method: "POST",
@@ -85,7 +92,7 @@ export interface AcceptInviteResult {
   accessToken: string;
   refreshToken: string;
   organization: { id: string; name: string; slug: string };
-  user: { id: string; email: string; role: InvitableRole | "OWNER" };
+  user: { id: string; email: string; role: InvitableRole };
 }
 
 /** Unauthenticated — this call IS how the invitee gets their first token. */

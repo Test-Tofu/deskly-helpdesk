@@ -6,7 +6,7 @@ export type TicketPriority = "LOW" | "MEDIUM" | "HIGH" | "URGENT";
 export interface TicketUser {
   id: string;
   email: string;
-  role: "OWNER" | "ADMIN" | "AGENT";
+  role: "OWNER" | "AGENT";
 }
 
 export interface TicketSummary {

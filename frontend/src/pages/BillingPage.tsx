@@ -38,7 +38,7 @@ const STATUS_BADGE: Record<BillingPlan["subscriptionStatus"], "success" | "warni
  */
 export function BillingPage() {
   const { user } = useAuth();
-  const canManageBilling = user?.role === "OWNER" || user?.role === "ADMIN";
+  const canManageBilling = user?.role === "OWNER";
   const accessToken = loadSession()?.accessToken ?? "";
   const [searchParams, setSearchParams] = useSearchParams();
 

@@ -177,7 +177,7 @@ export async function registerBillingRoutes(app: FastifyInstance): Promise<void>
   await app.register(async (scoped) => {
     scoped.addHook("preHandler", authenticate);
 
-    // Every role can see the plan (it's informational), not just owner/admin.
+    // Every role can see the plan (it's informational), not just OWNER.
     scoped.get("/billing/plan", async (req, reply) => {
       const { organizationId } = req.tenantUser!;
       const org = await rawDb.organization.findUniqueOrThrow({ where: { id: organizationId } });
@@ -196,10 +196,10 @@ export async function registerBillingRoutes(app: FastifyInstance): Promise<void>
       });
     });
 
-    // Upgrade/downgrade are owner/admin-only, per definition-of-done.md #11
+    // Upgrade/downgrade are owner-only, per definition-of-done.md #11
     // ("as an agent, try ... billing ... and be refused").
     await scoped.register(async (billingAdmin) => {
-      billingAdmin.addHook("preHandler", requireRole("OWNER", "ADMIN"));
+      billingAdmin.addHook("preHandler", requireRole("OWNER"));
 
       // Both routes below take no body — but a client that still sends
       // `Content-Type: application/json` on a bodyless POST (this app's

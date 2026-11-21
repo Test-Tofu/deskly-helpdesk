@@ -1,6 +1,6 @@
 import { API_URL } from "./config.js";
 
-export type OrgRole = "OWNER" | "ADMIN" | "AGENT";
+export type OrgRole = "OWNER" | "AGENT";
 
 export interface AdminOrganizationSummary {
   id: string;

@@ -115,15 +115,14 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // Platform admin is the platform's highest authority over organization
-  // membership: it can promote/demote OWNER itself (something no one
-  // inside an org can do to themselves or each other — see
-  // src/invites/routes.ts's ADMIN-cannot-grant-ADMIN guard, which has no
-  // equivalent restriction here) and can create a user directly inside
-  // ANY organization, not just its own. These two routes are the admin
+  // membership: it can promote/demote OWNER itself (no one inside an org
+  // can do that to themselves or each other — OWNER is the org's highest
+  // role, decision #11) and can create a user directly inside ANY
+  // organization, not just its own. These two routes are the admin
   // panel's answer to "an admin can grant owners and take away owners"
   // and "an admin can create an agent for that organization" — see
   // docs/decisions.md.
-  const changeRoleSchema = z.object({ role: z.enum(["OWNER", "ADMIN", "AGENT"]) });
+  const changeRoleSchema = z.object({ role: z.enum(["OWNER", "AGENT"]) });
   app.patch("/admin/organizations/:id/users/:userId/role", async (req, reply) => {
     const { id, userId } = req.params as { id: string; userId: string };
     const parsed = changeRoleSchema.safeParse(req.body);
@@ -147,7 +146,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
 
       // An organization must always have at least one OWNER — demoting
       // the last one would leave owner-only actions (billing, inviting
-      // an admin) with no one able to perform them. Promoting someone
+      // teammates) with no one able to perform them. Promoting someone
       // else to OWNER in the same request isn't required here: just
       // demote a DIFFERENT user, or promote a new owner first.
       if (user.role === "OWNER" && parsed.data.role !== "OWNER") {
@@ -181,7 +180,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
 
   const adminCreateInviteSchema = z.object({
     email: z.string().trim().toLowerCase().email().max(254),
-    role: z.enum(["OWNER", "ADMIN", "AGENT"])
+    role: z.enum(["OWNER", "AGENT"])
   });
   app.post("/admin/organizations/:id/invites", async (req, reply) => {
     const { id } = req.params as { id: string };

@@ -20,7 +20,7 @@ import {
 export interface AuthUser {
   id: string;
   email: string;
-  role: "OWNER" | "ADMIN" | "AGENT";
+  role: "OWNER" | "AGENT";
   organizationId: string;
 }
 
