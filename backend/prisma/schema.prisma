@@ -79,6 +79,17 @@ model Organization {
   seatLimit          Int                @default(3)
   aiDraftLimit       Int                @default(50)
 
+  // Nullable: a FREE-plan org that has never checked out has neither. Set
+  // together the first time an org starts a Stripe Checkout session (see
+  // src/billing/routes.ts) and kept from then on, even across a later
+  // downgrade back to FREE, so re-upgrading reuses the same Stripe customer
+  // instead of creating a duplicate. @unique on stripeCustomerId so two
+  // organizations can never be mapped to the same Stripe customer by a
+  // webhook race; stripeSubscriptionId is cleared (not left stale) when a
+  // subscription is canceled — see the webhook handler.
+  stripeCustomerId     String? @unique
+  stripeSubscriptionId String? @unique
+
   users      User[]
   tickets    Ticket[]
   invites    Invite[]

@@ -1,7 +1,7 @@
 import type { ComponentType, SVGProps } from "react";
 import { NavLink } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.js";
-import { HomeIcon, ShieldIcon, GearIcon, LogoutIcon, TicketIcon } from "./icons.js";
+import { HomeIcon, ShieldIcon, GearIcon, LogoutIcon, TicketIcon, UsersIcon, CreditCardIcon } from "./icons.js";
 
 export interface SidebarNavItem {
   label: string;
@@ -87,7 +87,9 @@ export const dashboardNavItems: SidebarNavItem[] = [
   // Extend this list as more tenant-facing pages land — one entry per
   // page, in the order they should appear.
   { label: "Dashboard", path: "/", icon: HomeIcon },
-  { label: "Tickets", path: "/tickets", icon: TicketIcon }
+  { label: "Tickets", path: "/tickets", icon: TicketIcon },
+  { label: "Team", path: "/team", icon: UsersIcon },
+  { label: "Plan & Billing", path: "/billing", icon: CreditCardIcon }
 ];
 
 export const adminNavItems: SidebarNavItem[] = [

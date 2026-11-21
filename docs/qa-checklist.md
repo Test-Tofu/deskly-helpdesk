@@ -33,8 +33,19 @@ checked and what you did not," rather than silently skipping it.
       `devResetLinks` in the response (no real email provider yet — see
       `docs/decisions.md`), confirm it, log in with the new password, and
       confirm the OLD password now fails. **[automated]**
-- [ ] 3. Invite flow: **not yet built** — see `docs/decisions.md` §9
-      "what was cut." Revisit once the invite route lands.
+- [ ] 3. Invite flow: an owner or admin invites a teammate; an agent is
+      refused; the organization's seat limit blocks a new invite once
+      full. **[automated]**: `backend/test/integration/invites.test.ts`
+      covers owner/admin can invite, agent refused (403), ADMIN cannot
+      grant ADMIN (403), seat-limit enforcement at both send and accept
+      time, duplicate-invite/duplicate-member rejection, expired-invite
+      rejection, and cross-organization isolation on the invite id.
+      **[manual]**: on `/team`, click "Invite teammate," send one, copy
+      the shown dev invite link (no email provider — see
+      `docs/decisions.md` §9), open it in an incognito window, set a
+      password, confirm you land on the dashboard logged in as the new
+      teammate, and the new teammate now appears in `/team` for the
+      original organization.
 - [ ] 4. Create a ticket, add comments, and change its status.
       **[automated]** (`backend/test/integration/tickets.test.ts`,
       `frontend/src/pages/TicketDetailPage.test.tsx`). **[manual]** On
@@ -56,14 +67,36 @@ checked and what you did not," rather than silently skipping it.
       sign in as two different seeded demo orgs in two browser profiles
       (or one normal + one incognito window) side by side; confirm
       neither's board or ticket URLs work for the other.
-- [ ] 5–9. AI drafts, billing: **not yet built this round.**
+- [ ] 5. Billing with Stripe: a free organization sees its plan/limits/usage,
+      upgrades to Pro through a real Stripe Checkout session (test mode),
+      and can downgrade back to Free. **[automated]**:
+      `backend/test/integration/billing.test.ts` covers `GET /billing/plan`
+      defaults, `POST /billing/checkout-session` (customer creation/reuse,
+      agent refused, already-Pro refused), the webhook handling
+      `checkout.session.completed`/`customer.subscription.updated`/`.deleted`
+      with a mocked Stripe SDK (no real network calls), cross-organization
+      isolation by Stripe subscription id, and `POST /billing/downgrade`
+      (agent refused, already-Free refused). **[manual]**: on `/billing` as
+      a seeded demo owner, click "Upgrade to Pro," complete Stripe's test
+      checkout with card `4242 4242 4242 4242`, land back on `/billing`,
+      and (once `stripe listen --forward-to localhost:4000/billing/webhook`
+      delivers the webhook) confirm the plan badge flips to Pro with
+      25 seats / 1,000 drafts. Click "Downgrade to Free" and confirm it
+      flips back immediately (no webhook wait needed for this direction
+      — see `docs/decisions.md` §10).
+- [ ] 6–9. AI drafts: **not yet built this round** — see
+      `docs/decisions.md` §11 "what was cut."
 - [ ] 10. Sign up twice with the SAME email, two different organization
       names. Confirm the two organizations get different ids, and that
       logging in afterward without a slug returns `409` with both
       organizations listed as choices. **[automated]**
 - [ ] 11. Role enforcement (owner/admin-only actions refused for an
-      agent): **unit-tested** (`backend/test/unit/requireRole.test.ts`);
-      no HTTP route exercises it yet since invites/billing aren't built.
+      agent): **unit-tested** (`backend/test/unit/requireRole.test.ts`)
+      AND exercised end to end now that invites and billing exist —
+      `POST /invites` (403 for an agent, and 403 for an admin trying to
+      invite another admin), `POST /billing/checkout-session`, and
+      `POST /billing/downgrade` (403 for an agent) in
+      `backend/test/integration/invites.test.ts` and `billing.test.ts`.
 
 ## As the platform admin
 

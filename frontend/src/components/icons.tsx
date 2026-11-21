@@ -88,6 +88,15 @@ export function TicketIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
+export function CreditCardIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} {...props}>
+      <rect x="3" y="5.5" width="18" height="13" rx="2" />
+      <path strokeLinecap="round" d="M3 10h18M6.5 14.5h4" />
+    </svg>
+  );
+}
+
 export function SparkleIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} {...props}>

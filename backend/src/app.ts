@@ -6,6 +6,8 @@ import { registerAuthRoutes } from "./auth/routes.js";
 import { registerAdminAuthRoutes } from "./admin/authRoutes.js";
 import { registerAdminRoutes } from "./admin/routes.js";
 import { registerTicketRoutes } from "./tickets/routes.js";
+import { registerInviteRoutes } from "./invites/routes.js";
+import { registerBillingRoutes } from "./billing/routes.js";
 import { authenticate } from "./middleware/authenticate.js";
 import { recordEvent } from "./lib/auditLog.js";
 import { rawDb } from "./db.js";
@@ -52,6 +54,17 @@ export async function buildApp(): Promise<FastifyInstance> {
   // authenticate preHandler registerTicketRoutes adds must stay scoped
   // to /tickets/*, never leak onto every other route on `app`.
   await app.register(registerTicketRoutes);
+
+  // Own encapsulation for the same reason as the two registrations above:
+  // registerInviteRoutes nests its owner/admin-only routes in a further
+  // child register() internally, but the file as a whole still gets its
+  // own context here so nothing it adds can leak onto siblings.
+  await app.register(registerInviteRoutes);
+
+  // Own encapsulation, same reasoning — the webhook route's raw-body
+  // content-type parser inside registerBillingRoutes must never apply to
+  // any other route's JSON body parsing.
+  await app.register(registerBillingRoutes);
 
   // Tenant-scoped route wiring, proving the authenticate() middleware end
   // to end independent of the ticket routes above.

@@ -120,6 +120,71 @@ check "org B's own ticket list never includes org A's ticket" "0" "$(jsonLength 
 CODE=$(req GET "/tickets/$TICKET_A_ID" "" "$ACCESS_A")
 check "org A's own token DOES see its own ticket (proving the 404 above is isolation, not a bug)" "200" "$CODE"
 
+echo; echo "-- Invites: seat limit, role escalation, and isolation --"
+CODE=$(req POST /invites "{\"email\":\"invitee-$RUN_ID@a.test\",\"role\":\"AGENT\"}" "$ACCESS_A")
+check "org A's owner can invite a teammate" "201" "$CODE"
+INVITE_LINK=$(jsonField ".devInviteLink")
+INVITE_TOKEN=$(echo "$INVITE_LINK" | sed -n 's/.*token=\(.*\)/\1/p')
+
+CODE=$(req GET /invites "" "$ACCESS_B")
+check "org B's pending invites never include org A's invite" "0" "$(jsonLength ".invites")"
+
+CODE=$(req GET "/invites/by-token/$INVITE_TOKEN")
+check "an unauthenticated lookup of org A's invite token succeeds (the token itself is the credential)" "200" "$CODE"
+
+CODE=$(req POST /invites/accept "{\"token\":\"$INVITE_TOKEN\",\"password\":\"Another-Strong-Password-9\"}")
+check "accepting the invite creates an account and logs it in" "201" "$CODE"
+check "  ...in org A, not org B" "$ORG_A_ID" "$(jsonField ".organization.id")"
+
+CODE=$(req POST /invites/accept "{\"token\":\"$INVITE_TOKEN\",\"password\":\"Yet-Another-Password-9\"}")
+check "the same invite token cannot be used twice" "404" "$CODE"
+
+CODE=$(req POST /invites "{\"email\":\"newadmin-$RUN_ID@a.test\",\"role\":\"ADMIN\"}" "$ACCESS_A")
+check "org A's OWNER can invite someone as ADMIN" "201" "$CODE"
+ADMIN_TOKEN_VAL=$(echo "$(jsonField ".devInviteLink")" | sed -n 's/.*token=\(.*\)/\1/p')
+CODE=$(req POST /invites/accept "{\"token\":\"$ADMIN_TOKEN_VAL\",\"password\":\"Yet-Another-Password-9\"}")
+check "that invite is accepted as an ADMIN" "201" "$CODE"
+NEW_ADMIN_ACCESS=$(jsonField ".accessToken")
+
+CODE=$(req POST /invites "{\"email\":\"escalate-$RUN_ID@a.test\",\"role\":\"ADMIN\"}" "$NEW_ADMIN_ACCESS")
+check "an ADMIN (not the OWNER) is refused when trying to invite someone as ADMIN" "403" "$CODE"
+
+echo; echo "-- Billing: plan visibility and role gating --"
+CODE=$(req GET /billing/plan "" "$ACCESS_A")
+check "org A's owner can see its own plan" "200" "$CODE"
+check "  ...defaulting to FREE" "FREE" "$(jsonField ".plan")"
+check "  ...with the free-plan seat limit" "3" "$(jsonField ".seatLimit")"
+
+CODE=$(req GET /billing/plan "" "$NEW_ADMIN_ACCESS")
+check "an ADMIN can also see the plan (informational, not owner-only)" "200" "$CODE"
+
+# Org B, not org A: org A is already at its 3-seat limit from the invites
+# section above (owner + 2 accepted invites), so inviting yet another
+# teammate into it here would itself be refused (403) before ever reaching
+# the checkout-session call this is actually testing. Org B has only its
+# owner so far — plenty of room.
+CODE=$(req POST /invites "{\"email\":\"billingagent-$RUN_ID@b.test\",\"role\":\"AGENT\"}" "$ACCESS_B")
+check "org B can invite the agent used for the next check" "201" "$CODE"
+BILLING_AGENT_TOKEN=$(echo "$(jsonField ".devInviteLink")" | sed -n 's/.*token=\(.*\)/\1/p')
+CODE=$(req POST /invites/accept "{\"token\":\"$BILLING_AGENT_TOKEN\",\"password\":\"Some-Agent-Password-9\"}")
+check "  ...and the agent accepts it" "201" "$CODE"
+AGENT_ACCESS=$(jsonField ".accessToken")
+CODE=$(req POST /billing/checkout-session "" "$AGENT_ACCESS")
+check "an AGENT is refused starting checkout (definition-of-done #11)" "403" "$CODE"
+
+# Stripe test-mode keys are per-developer, not committed, so this server
+# may or may not have them configured. Either a real Checkout Session (200,
+# with real keys) or a clean 503 ("not configured", env.ts/docs/decisions.md
+# §10) is correct; anything else (a 500, a crash) is not.
+CODE=$(req POST /billing/checkout-session "" "$ACCESS_A")
+if [ "$CODE" = "200" ] || [ "$CODE" = "503" ]; then
+  echo "  [ok]   checkout-session responds correctly whether or not Stripe is configured ($CODE)"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] checkout-session returned an unexpected status ($CODE)"
+  FAIL=$((FAIL + 1))
+fi
+
 echo; echo "-- Admin login separation --"
 CODE=$(req POST /admin/auth/login "{\"email\":\"e2e-a-$RUN_ID@test.local\",\"password\":\"A-New-Passw0rd-123\"}")
 check "a tenant user's credentials are rejected on the admin login route" "401" "$CODE"
