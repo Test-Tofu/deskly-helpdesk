@@ -20,8 +20,8 @@ type AcceptInviteOutcome =
 
 /**
  * Invites, per feature list item 3 and definition-of-done.md #11 ("As an
- * agent, try owner or admin actions ... and be refused"). Two halves:
- *   - Owner/admin management (create/list/revoke): authenticated, role-gated,
+ * agent, try owner ... actions ... and be refused"). Two halves:
+ *   - Owner management (create/list/revoke): authenticated, role-gated,
  *     tenant-scoped via forOrg(), nested in its own `app.register()` so the
  *     authenticate + requireRole preHandlers can never leak onto the public
  *     routes below (same reasoning as registerAdminRoutes in app.ts).
@@ -122,7 +122,7 @@ export async function registerInviteRoutes(app: FastifyInstance): Promise<void> 
     const accessToken = signTenantAccessToken({
       sub: outcome.user.id,
       orgId: outcome.user.organizationId,
-      role: outcome.user.role as "ADMIN" | "AGENT" | "OWNER"
+      role: outcome.user.role as "AGENT" | "OWNER"
     });
     const { token: refreshToken, expiresAt } = signTenantRefreshToken(outcome.user.id);
     await rawDb.refreshToken.create({
@@ -143,42 +143,36 @@ export async function registerInviteRoutes(app: FastifyInstance): Promise<void> 
     });
   });
 
-  // --- Owner/admin: create, list, revoke invites for their own org. -------
+  // --- Owner: create, list, revoke invites for their own org. -------------
   await app.register(async (scoped) => {
     scoped.addHook("preHandler", authenticate);
-    scoped.addHook("preHandler", requireRole("OWNER", "ADMIN"));
+    scoped.addHook("preHandler", requireRole("OWNER"));
 
     scoped.post("/invites", async (req, reply) => {
       const parsed = createInviteSchema.safeParse(req.body);
       if (!parsed.success) {
         return reply.code(400).send({ error: "Invalid input", details: parsed.error.flatten().fieldErrors });
       }
-      const { organizationId, role: callerRole, id: callerId } = req.tenantUser!;
-      const { email, role } = parsed.data;
+      const { organizationId, id: callerId } = req.tenantUser!;
+      const { email } = parsed.data;
 
-      // Privilege-escalation guard: an ADMIN can staff the team with AGENTs
-      // but cannot mint another ADMIN — only the OWNER grants that role.
-      // Enforced here (not in the zod schema) because it depends on who's
-      // calling, not on the shape of the body alone. The invite's role is
-      // immutable after creation (no edit-invite route exists), so there's
-      // no later window where this could be escalated between send and
-      // accept.
-      if (role === "ADMIN" && callerRole !== "OWNER") {
-        return reply.code(403).send({ error: "Only an owner can invite someone as an admin" });
-      }
-
+      // An owner's invite always grants AGENT — OWNER is the org's highest
+      // role and is never self-service (decision #11); only the platform
+      // admin can grant it. No escalation guard needed here the way there
+      // used to be for ADMIN, since there's only one role left to offer.
+      //
       // Seat-limit check, duplicate-member/duplicate-invite check, and the
       // insert all happen inside one locked transaction — see
       // src/invites/service.ts's withOrgLock. Without the lock, two
       // concurrent sends for the same org (or the same email) could each
       // read "no conflict yet" and both write.
-      const outcome = await createInvite({ organizationId, email, role, invitedBy: { userId: callerId } });
+      const outcome = await createInvite({ organizationId, email, role: "AGENT", invitedBy: { userId: callerId } });
 
       if (!outcome.ok) {
         return reply.code(outcome.status).send({ error: outcome.error });
       }
 
-      await recordEvent({ level: "info", message: `Invite sent to ${email} as ${role}`, organizationId });
+      await recordEvent({ level: "info", message: `Invite sent to ${email} as AGENT`, organizationId });
 
       const response: { invite: InviteSummary; devInviteLink?: string } = {
         invite: outcome.invite

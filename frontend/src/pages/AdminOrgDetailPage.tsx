@@ -33,11 +33,11 @@ function statusBadge(org: AdminOrganizationDetail) {
  * Platform admin's view into ONE organization — the answer to "an admin
  * can grant owners and take away owners" and "an admin can create an
  * agent for that organization" (docs/decisions.md): a role selector per
- * user (any role, including OWNER — the admin isn't bound by the
- * same-org escalation rule tenant owners/admins are) and a "Create user"
- * button that creates an account directly in THIS org, not the admin's
- * own (platform admins have no organization of their own at all — see
- * the PlatformAdmin model comment in prisma/schema.prisma).
+ * user (OWNER or AGENT — the admin, not any tenant, is the only one who
+ * can grant an org's highest role) and a "Create user" button that
+ * creates an account directly in THIS org, not the admin's own (platform
+ * admins have no organization of their own at all — see the
+ * PlatformAdmin model comment in prisma/schema.prisma).
  */
 export function AdminOrgDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -198,7 +198,6 @@ export function AdminOrgDetailPage() {
                             className="w-32 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 outline-none transition focus:border-deskly-500 focus:ring-2 focus:ring-deskly-500/40"
                           >
                             <option value="OWNER">Owner</option>
-                            <option value="ADMIN">Admin</option>
                             <option value="AGENT">Agent</option>
                           </select>
                         </td>

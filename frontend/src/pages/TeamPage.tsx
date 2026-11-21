@@ -13,15 +13,16 @@ import { listAssignableUsers, type TicketUser } from "../lib/tickets.js";
 import { loadSession } from "../lib/tokens.js";
 
 /**
- * Feature list item 3 / definition-of-done.md #11: owners and admins invite
- * teammates, gated by the organization's seat limit; agents can see the
- * team but the invite button and revoke controls are hidden for them (the
- * backend refuses the same actions with 403 regardless — this is just not
- * offering a button that would fail).
+ * Feature list item 3 / definition-of-done.md #11: owners invite teammates
+ * (always as AGENT — OWNER is never self-service, decision #11), gated by
+ * the organization's seat limit; agents can see the team but the invite
+ * button and revoke controls are hidden for them (the backend refuses the
+ * same actions with 403 regardless — this is just not offering a button
+ * that would fail).
  */
 export function TeamPage() {
   const { user } = useAuth();
-  const canInvite = user?.role === "OWNER" || user?.role === "ADMIN";
+  const canInvite = user?.role === "OWNER";
   const accessToken = loadSession()?.accessToken ?? "";
 
   const [members, setMembers] = useState<TicketUser[] | null>(null);
@@ -85,9 +86,7 @@ export function TeamPage() {
               <tr key={member.id}>
                 <td className="px-4 py-3 text-slate-900">{member.email}</td>
                 <td className="px-4 py-3">
-                  <Badge variant={member.role === "OWNER" ? "success" : member.role === "ADMIN" ? "neutral" : "neutral"}>
-                    {member.role}
-                  </Badge>
+                  <Badge variant={member.role === "OWNER" ? "success" : "neutral"}>{member.role}</Badge>
                 </td>
               </tr>
             ))}
@@ -153,7 +152,6 @@ export function TeamPage() {
         <Modal title="Invite teammate" onClose={() => setIsInviteOpen(false)}>
           <InviteTeammateForm
             accessToken={accessToken}
-            canInviteAdmins={user?.role === "OWNER"}
             onInvited={(result) => {
               setIsInviteOpen(false);
               setDevInviteLink(result.devInviteLink ?? null);

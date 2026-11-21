@@ -1,20 +1,25 @@
 // Deskly data model.
 //
 // Tenancy decision (documented in docs/decisions.md #1): tenant users and the
-// Deskly platform-admin team are DIFFERENT models, not one User table with an
-// "admin" role sitting next to "owner"/"admin"/"agent". Reasons:
+// Deskly platform-admin team are DIFFERENT models, not one User table with a
+// role that spans both. Reasons:
 //   1. definition-of-done.md #12 requires the admin login to be "separate from
 //      customer logins" — a shared table makes that a runtime check (easy to
 //      forget on one route) instead of a structural fact (impossible to get
 //      the wrong token type past the type checker).
-//   2. The org-scoped role ALSO needs a value literally named "admin" (owner /
-///     admin / agent, per the feature list). Reusing that word for the
-//      platform role is a collision waiting to confuse a future reader of the
-//      code ("admin" the org role vs "admin" the platform role).
-//   3. JWTs for the two are signed with different secrets and carry a
+//   2. JWTs for the two are signed with different secrets and carry a
 //      different `typ` claim (see src/auth/jwt.ts), so a tenant token can
 //      never be replayed against an admin-only route even if a route guard
 //      is missing — the verify step itself rejects it.
+//
+// OrgRole has only two values, deliberately (decision #11 update): OWNER is
+// the highest role WITHIN an organization, AGENT is everyone else an owner
+// invites. There is no org-scoped "admin" — the platform admin (above every
+// org, not inside one) is the only "admin" in this system, and is the one
+// who can grant/revoke OWNER or create a user in any org. An org-scoped
+// ADMIN role used to exist here; it was removed because it had no purpose
+// distinct from OWNER once the platform admin — not a second tier inside
+// the org — became the one with cross-cutting authority.
 generator client {
   provider = "prisma-client-js"
 }
@@ -26,7 +31,6 @@ datasource db {
 
 enum OrgRole {
   OWNER
-  ADMIN
   AGENT
 }
 
