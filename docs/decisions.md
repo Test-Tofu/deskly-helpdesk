@@ -387,7 +387,67 @@ organization," tried by the reviewer directly. Shipped instead:
   — a plain Checkout Session + our own downgrade button needed nothing
   external to configure beyond one Price id.
 
-## 11. What was cut this round
+## 11. Platform admin is the platform's highest authority over membership
+
+Clarified after the fact, not guessed at from the brief alone: "owner" means
+owner of one organization, scoped to that org like every other tenant
+role; "admin" (the platform admin, a completely separate system per
+decision #1) sits above every organization, not inside one, and can grant
+or revoke OWNER and create a user directly in any org. Two new routes,
+both in `backend/src/admin/routes.ts` (cross-org by design, `rawDb`):
+
+- **`PATCH /admin/organizations/:id/users/:userId/role`** — change any
+  user's role to OWNER/ADMIN/AGENT. The one guard: an organization can
+  never be left with zero OWNERs (demoting the last one is refused with
+  409) — otherwise owner-only actions (billing, inviting an admin) would
+  have no one left who could ever perform them again. Promoting a
+  replacement first, then demoting, is two requests, not one combined
+  "transfer ownership" endpoint — simpler, and the guard doesn't care
+  about ordering within a request anyway, only the end state. **Caught in
+  review, not in the first draft:** the zero-owner check was originally a
+  plain read-then-write (count other owners, then update) with no lock —
+  two owners A and B each being demoted in the same instant would each
+  independently count "the other one" as still OWNER, both pass, and the
+  org ends up with zero. Same TOCTOU shape as the invites seat-limit race
+  (decision #9), same fix: the whole read-count-write now runs inside
+  `withOrgLock()`, the identical per-org Postgres advisory lock
+  `src/invites/service.ts` already exports for exactly this "derived
+  count across rows, no single row to lock" problem. A regression test
+  fires both demotions concurrently and asserts exactly one wins.
+- **`POST /admin/organizations/:id/invites`** (+ a paired `GET` to list
+  pending ones) — admin creates a user directly inside ANY org, at ANY
+  role including OWNER. This deliberately reuses the exact same
+  seat-limit / duplicate-member / duplicate-invite / per-org-lock logic
+  the tenant-side `POST /invites` uses (decision #9) — extracted into
+  `backend/src/invites/service.ts`'s `createInvite()` so both callers
+  share one implementation instead of two copies drifting apart. An
+  admin-created user still occupies a real seat; the admin doesn't get a
+  seat-limit bypass, only a role-and-target-org bypass (any role, any
+  org, instead of "only ADMIN/AGENT, only your own org").
+- **`invitedByUserId`/`invitedByAdminId` are both nullable on `Invite`,
+  exactly one ever set.** Not an FK to either table (same reason
+  `invitedByUserId` never had one — `User` and `PlatformAdmin` are
+  deliberately unrelated models, decision #1), so this is an
+  application-level invariant (`service.ts`'s `createInvite()` is the
+  only writer), not a database constraint. A `CHECK` constraint
+  expressing "exactly one of these two is null" was considered and
+  skipped — the single write path already makes violating it require a
+  bug in that one function, not a missing guard at every call site.
+- **The tenant-side privilege-escalation rule (ADMIN cannot invite ADMIN)
+  has no equivalent here, by design.** It exists to stop a non-owner
+  tenant admin from quietly making themselves or an ally an admin inside
+  their own org. The platform admin isn't "inside" any org to begin with
+  — there's no symmetric self-escalation risk to guard against, and
+  being unable to grant OWNER would make "admin can grant and revoke
+  owners" (the actual ask) impossible to build.
+- **The admin panel's organization detail page** (`/admin/organizations/:id`,
+  `AdminOrgDetailPage.tsx`) is new this round too — previously the admin
+  landing page only listed organizations with no way to click into one
+  (decision #10's old cut list). It's also where the already-existing but
+  previously page-less limits/suspension routes (decision for admin panel,
+  features 13-16) finally got a UI.
+
+## 12. What was cut this round
 
 Scope for this pass: Docker Postgres, JWT auth (signup/login/refresh/logout/
 password reset), multitenancy enforcement at the data layer, platform admin

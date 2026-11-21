@@ -201,6 +201,177 @@ describe("admin panel organization management (DoD #13-16, #18)", () => {
   });
 });
 
+describe("platform admin manages organization membership (admin as the platform's highest authority)", () => {
+  async function addAgent(orgId: string, email: string) {
+    return rawDb.user.create({ data: { organizationId: orgId, email, passwordHash: await hashPassword(PASSWORD), role: "AGENT" } });
+  }
+
+  it("promotes an existing user to OWNER and can later demote the original owner (as long as someone else is still OWNER)", async () => {
+    const signed = await signup("owner1h@h.test", "Org H1");
+    const agent = await addAgent(signed.organization.id, "agent1h@h.test");
+    const token = await createAdmin();
+
+    const promote = await app.inject({
+      method: "PATCH",
+      url: `/admin/organizations/${signed.organization.id}/users/${agent.id}/role`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { role: "OWNER" }
+    });
+    expect(promote.statusCode).toBe(200);
+    expect(promote.json().user.role).toBe("OWNER");
+
+    const demote = await app.inject({
+      method: "PATCH",
+      url: `/admin/organizations/${signed.organization.id}/users/${signed.user.id}/role`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { role: "AGENT" }
+    });
+    expect(demote.statusCode).toBe(200);
+    expect(demote.json().user.role).toBe("AGENT");
+  });
+
+  it("refuses to demote the sole owner, leaving the organization with none", async () => {
+    const signed = await signup("owner2h@h.test", "Org H2");
+    const token = await createAdmin();
+
+    const res = await app.inject({
+      method: "PATCH",
+      url: `/admin/organizations/${signed.organization.id}/users/${signed.user.id}/role`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { role: "AGENT" }
+    });
+    expect(res.statusCode).toBe(409);
+
+    const user = await rawDb.user.findUniqueOrThrow({ where: { id: signed.user.id } });
+    expect(user.role).toBe("OWNER");
+  });
+
+  it("never leaves an org with zero owners under concurrent demotions (race condition regression)", async () => {
+    // Two owners, A and B. Demoting A alone is fine (B remains), and
+    // demoting B alone is fine (A remains) — but firing both at once is
+    // exactly the TOCTOU race a naive read-count-then-write misses: each
+    // request independently counts "the other owner" as still OWNER and
+    // both can pass before either commits. Exactly one must win.
+    const signed = await signup("owner8h@h.test", "Org H8");
+    const ownerB = await addAgent(signed.organization.id, "ownerB8h@h.test");
+    await rawDb.user.update({ where: { id: ownerB.id }, data: { role: "OWNER" } });
+    const token = await createAdmin();
+
+    const [resA, resB] = await Promise.all([
+      app.inject({
+        method: "PATCH",
+        url: `/admin/organizations/${signed.organization.id}/users/${signed.user.id}/role`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { role: "AGENT" }
+      }),
+      app.inject({
+        method: "PATCH",
+        url: `/admin/organizations/${signed.organization.id}/users/${ownerB.id}/role`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { role: "AGENT" }
+      })
+    ]);
+
+    const statuses = [resA.statusCode, resB.statusCode].sort();
+    expect(statuses).toEqual([200, 409]);
+
+    const remainingOwners = await rawDb.user.count({ where: { organizationId: signed.organization.id, role: "OWNER" } });
+    expect(remainingOwners).toBe(1);
+  });
+
+  it("returns 404 for a user that doesn't belong to the given organization", async () => {
+    const signedA = await signup("ownerA3h@h.test", "Org H3A");
+    const signedB = await signup("ownerB3h@h.test", "Org H3B");
+    const token = await createAdmin();
+
+    const res = await app.inject({
+      method: "PATCH",
+      url: `/admin/organizations/${signedA.organization.id}/users/${signedB.user.id}/role`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { role: "ADMIN" }
+    });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it("creates a user directly inside any organization (admin isn't limited to ADMIN/AGENT the way a tenant owner is)", async () => {
+    const signed = await signup("owner4h@h.test", "Org H4");
+    const token = await createAdmin();
+
+    const res = await app.inject({
+      method: "POST",
+      url: `/admin/organizations/${signed.organization.id}/invites`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { email: "newowner4h@h.test", role: "OWNER" }
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().invite.role).toBe("OWNER");
+    expect(typeof res.json().devInviteLink).toBe("string");
+
+    const list = await app.inject({
+      method: "GET",
+      url: `/admin/organizations/${signed.organization.id}/invites`,
+      headers: { authorization: `Bearer ${token}` }
+    });
+    expect(list.json().invites).toHaveLength(1);
+    expect(list.json().invites[0].email).toBe("newowner4h@h.test");
+  });
+
+  it("still enforces the organization's seat limit for an admin-created invite", async () => {
+    const signed = await signup("owner5h@h.test", "Org H5");
+    await rawDb.organization.update({ where: { id: signed.organization.id }, data: { seatLimit: 1 } }); // owner alone already fills it
+    const token = await createAdmin();
+
+    const res = await app.inject({
+      method: "POST",
+      url: `/admin/organizations/${signed.organization.id}/invites`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { email: "toomany5h@h.test", role: "AGENT" }
+    });
+    expect(res.statusCode).toBe(403);
+  });
+
+  it("an admin-created invite accepts through the exact same flow as a tenant-sent one", async () => {
+    const signed = await signup("owner6h@h.test", "Org H6");
+    const token = await createAdmin();
+
+    const create = await app.inject({
+      method: "POST",
+      url: `/admin/organizations/${signed.organization.id}/invites`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { email: "viaadmin6h@h.test", role: "AGENT" }
+    });
+    const inviteToken = new URL(create.json().devInviteLink).searchParams.get("token")!;
+
+    const accept = await app.inject({
+      method: "POST",
+      url: "/invites/accept",
+      payload: { token: inviteToken, password: "A-Perfectly-Fine-Password-9" }
+    });
+    expect(accept.statusCode).toBe(201);
+    expect(accept.json().user.email).toBe("viaadmin6h@h.test");
+    expect(accept.json().organization.id).toBe(signed.organization.id);
+  });
+
+  it("role-change and admin-invite routes reject a tenant access token (same separation as every other admin route)", async () => {
+    const signed = await signup("owner7h@h.test", "Org H7");
+    const roleRes = await app.inject({
+      method: "PATCH",
+      url: `/admin/organizations/${signed.organization.id}/users/${signed.user.id}/role`,
+      headers: { authorization: `Bearer ${signed.accessToken}` },
+      payload: { role: "AGENT" }
+    });
+    expect(roleRes.statusCode).toBe(401);
+
+    const inviteRes = await app.inject({
+      method: "POST",
+      url: `/admin/organizations/${signed.organization.id}/invites`,
+      headers: { authorization: `Bearer ${signed.accessToken}` },
+      payload: { email: "x@h.test", role: "AGENT" }
+    });
+    expect(inviteRes.statusCode).toBe(401);
+  });
+});
+
 describe("admin account lockout (feature 1 applies to admin too)", () => {
   it("locks the platform admin account after repeated failed logins", async () => {
     await rawDb.platformAdmin.create({ data: { email: "lockme@deskly.test", passwordHash: await hashPassword("Real-Pass-123456") } });

@@ -1,0 +1,152 @@
+import { API_URL } from "./config.js";
+
+export type OrgRole = "OWNER" | "ADMIN" | "AGENT";
+
+export interface AdminOrganizationSummary {
+  id: string;
+  name: string;
+  slug: string;
+  plan: string;
+  subscriptionStatus: string;
+  suspended: boolean;
+  seatLimit: number;
+  seatsUsed: number;
+  aiDraftLimit: number;
+  aiDraftsUsedThisMonth: number;
+  createdAt: string;
+}
+
+export interface AdminOrgUser {
+  id: string;
+  email: string;
+  role: OrgRole;
+  createdAt: string;
+  lockedUntil: string | null;
+}
+
+export interface AdminOrganizationDetail {
+  id: string;
+  name: string;
+  slug: string;
+  plan: string;
+  subscriptionStatus: string;
+  suspended: boolean;
+  seatLimit: number;
+  aiDraftLimit: number;
+  users: AdminOrgUser[];
+}
+
+export interface AdminAuditLogEntry {
+  id: string;
+  level: string;
+  message: string;
+  createdAt: string;
+}
+
+export interface AdminInvite {
+  id: string;
+  email: string;
+  role: OrgRole;
+  createdAt: string;
+  expiresAt: string;
+  expired: boolean;
+}
+
+/** Thrown by every function below on a non-2xx response, carrying the status so callers can branch (e.g. 409 vs 403). */
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+async function authedFetch(path: string, accessToken: string, init?: RequestInit): Promise<unknown> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}`, ...init?.headers }
+    });
+  } catch {
+    throw new ApiError(0, "Could not reach the server. Is the backend running?");
+  }
+
+  const body = await res.json().catch(() => ({}) as Record<string, unknown>);
+  if (!res.ok) {
+    throw new ApiError(res.status, typeof body.error === "string" ? body.error : "Request failed");
+  }
+  return body;
+}
+
+export async function listOrganizations(accessToken: string): Promise<AdminOrganizationSummary[]> {
+  const body = (await authedFetch("/admin/organizations", accessToken)) as { organizations: AdminOrganizationSummary[] };
+  return body.organizations;
+}
+
+export async function getOrganization(
+  accessToken: string,
+  id: string
+): Promise<{ organization: AdminOrganizationDetail; recentActivity: AdminAuditLogEntry[] }> {
+  return (await authedFetch(`/admin/organizations/${id}`, accessToken)) as {
+    organization: AdminOrganizationDetail;
+    recentActivity: AdminAuditLogEntry[];
+  };
+}
+
+export async function updateOrganizationLimits(
+  accessToken: string,
+  id: string,
+  limits: { seatLimit?: number; aiDraftLimit?: number }
+): Promise<AdminOrganizationDetail> {
+  const body = (await authedFetch(`/admin/organizations/${id}/limits`, accessToken, {
+    method: "PATCH",
+    body: JSON.stringify(limits)
+  })) as { organization: AdminOrganizationDetail };
+  return body.organization;
+}
+
+export async function setOrganizationSuspension(
+  accessToken: string,
+  id: string,
+  suspended: boolean
+): Promise<AdminOrganizationDetail> {
+  const body = (await authedFetch(`/admin/organizations/${id}/suspension`, accessToken, {
+    method: "PATCH",
+    body: JSON.stringify({ suspended })
+  })) as { organization: AdminOrganizationDetail };
+  return body.organization;
+}
+
+/** Platform admin changing a user's role within an organization — can grant/revoke OWNER, unlike the tenant-side invite flow. */
+export async function changeUserRole(
+  accessToken: string,
+  orgId: string,
+  userId: string,
+  role: OrgRole
+): Promise<AdminOrgUser> {
+  const body = (await authedFetch(`/admin/organizations/${orgId}/users/${userId}/role`, accessToken, {
+    method: "PATCH",
+    body: JSON.stringify({ role })
+  })) as { user: AdminOrgUser };
+  return body.user;
+}
+
+export async function listOrganizationInvites(accessToken: string, orgId: string): Promise<AdminInvite[]> {
+  const body = (await authedFetch(`/admin/organizations/${orgId}/invites`, accessToken)) as { invites: AdminInvite[] };
+  return body.invites;
+}
+
+/** Platform admin creating a user directly inside an organization — any role, including OWNER. */
+export async function createOrganizationInvite(
+  accessToken: string,
+  orgId: string,
+  input: { email: string; role: OrgRole }
+): Promise<{ invite: AdminInvite; devInviteLink?: string }> {
+  return (await authedFetch(`/admin/organizations/${orgId}/invites`, accessToken, {
+    method: "POST",
+    body: JSON.stringify(input)
+  })) as { invite: AdminInvite; devInviteLink?: string };
+}

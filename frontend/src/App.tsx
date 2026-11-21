@@ -4,6 +4,7 @@ import { RequireAuth } from "./components/RequireAuth.js";
 import { LoginPage } from "./pages/LoginPage.js";
 import { DashboardPage } from "./pages/DashboardPage.js";
 import { AdminDashboardPage } from "./pages/AdminDashboardPage.js";
+import { AdminOrgDetailPage } from "./pages/AdminOrgDetailPage.js";
 import { SettingsPage } from "./pages/SettingsPage.js";
 import { TicketsBoardPage } from "./pages/TicketsBoardPage.js";
 import { TicketDetailPage } from "./pages/TicketDetailPage.js";
@@ -63,6 +64,14 @@ export default function App() {
             element={
               <RequireAuth kind="admin">
                 <AdminDashboardPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/admin/organizations/:id"
+            element={
+              <RequireAuth kind="admin">
+                <AdminOrgDetailPage />
               </RequireAuth>
             }
           />

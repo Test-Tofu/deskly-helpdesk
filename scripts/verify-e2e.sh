@@ -13,6 +13,12 @@
 set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:4000}"
+# Matches prisma/seed.ts's defaults — override if your target environment
+# seeded a different platform admin. The admin-authority section below is
+# SKIPPED (not failed) if these credentials don't work, so this script
+# still runs clean against an environment with no seeded admin at all.
+ADMIN_EMAIL="${ADMIN_EMAIL:-admin@deskly.dev}"
+ADMIN_PASSWORD="${ADMIN_PASSWORD:-DesklyAdminDemo!2024}"
 PASS=0
 FAIL=0
 BODY_FILE="$(mktemp)"
@@ -194,6 +200,49 @@ check "admin panel rejects an unauthenticated request" "401" "$CODE"
 
 CODE=$(req GET /admin/organizations "" "$ACCESS_A")
 check "admin panel rejects a tenant access token" "401" "$CODE"
+
+CODE=$(req POST /admin/auth/login "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}")
+ADMIN_TOKEN=$(jsonField ".accessToken")
+if [ "$CODE" = "200" ] && [ -n "$ADMIN_TOKEN" ]; then
+  echo; echo "-- Platform admin as the platform's highest authority (decision #11) --"
+
+  # Org B, not org A: org A is already at its 3-seat limit from the
+  # invites section above. Org B has one free seat (owner + the billing
+  # agent invited earlier = 2 of 3).
+  req GET /me "" "$ACCESS_B" > /dev/null
+  OWNER_B_USER_ID=$(jsonField ".user.id")
+
+  CODE=$(req POST "/admin/organizations/$ORG_B_ID/invites" "{\"email\":\"newowner-$RUN_ID@b.test\",\"role\":\"OWNER\"}" "$ADMIN_TOKEN")
+  check "admin creates a user as OWNER directly inside org B (bypassing the ADMIN-cannot-invite-ADMIN rule, which only binds tenant callers)" "201" "$CODE"
+  NEW_OWNER_TOKEN=$(echo "$(jsonField ".devInviteLink")" | sed -n 's/.*token=\(.*\)/\1/p')
+  CODE=$(req POST /invites/accept "{\"token\":\"$NEW_OWNER_TOKEN\",\"password\":\"Yet-More-Password-9\"}")
+  check "that invite accepts through the same flow a tenant-sent one uses" "201" "$CODE"
+  NEW_OWNER_ID=$(jsonField ".user.id")
+
+  CODE=$(req PATCH "/admin/organizations/$ORG_A_ID/users/$NEW_OWNER_ID/role" "{\"role\":\"AGENT\"}" "$ADMIN_TOKEN")
+  check "admin cannot change a user's role while scoping the URL to the WRONG org (404, not a cross-org leak)" "404" "$CODE"
+
+  CODE=$(req PATCH "/admin/organizations/$ORG_B_ID/users/$NEW_OWNER_ID/role" "{\"role\":\"AGENT\"}" "$ADMIN_TOKEN")
+  check "admin demotes the new owner back to AGENT (org B's original owner still holds OWNER, so this is allowed)" "200" "$CODE"
+
+  CODE=$(req PATCH "/admin/organizations/$ORG_B_ID/users/$NEW_OWNER_ID/role" "{\"role\":\"OWNER\"}" "$ADMIN_TOKEN")
+  check "  ...and promotes them back to OWNER" "200" "$CODE"
+
+  # Two owners now exist in org B (the original signup owner + NEW_OWNER_ID).
+  # Demoting the new one is fine — the original owner remains. (The actual
+  # concurrent-demotion race this guard protects against — caught in
+  # review, fixed with withOrgLock() — needs direct DB-state assertions to
+  # verify properly and is covered there, not here: see
+  # backend/test/integration/adminPanel.test.ts's "never leaves an org
+  # with zero owners under concurrent demotions" regression test.)
+  CODE=$(req PATCH "/admin/organizations/$ORG_B_ID/users/$NEW_OWNER_ID/role" "{\"role\":\"AGENT\"}" "$ADMIN_TOKEN")
+  check "demoting one of two owners succeeds (the other one remains)" "200" "$CODE"
+
+  CODE=$(req PATCH "/admin/organizations/$ORG_B_ID/users/$OWNER_B_USER_ID/role" "{\"role\":\"AGENT\"}" "$ADMIN_TOKEN")
+  check "demoting the now-SOLE remaining owner is refused" "409" "$CODE"
+else
+  echo; echo "-- Platform admin as the platform's highest authority: SKIPPED (no working admin login at $ADMIN_EMAIL on this server) --"
+fi
 
 echo
 echo "== $PASS passed, $FAIL failed =="

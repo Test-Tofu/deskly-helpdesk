@@ -124,15 +124,40 @@ checked and what you did not," rather than silently skipping it.
       used, AI drafts used this month, and subscription status.
       **[automated]**
 - [ ] 14. `GET /admin/organizations/:id` shows that org's users and
-      recent audit-log activity. **[automated]**
+      recent audit-log activity. **[automated]**. **[manual]**: on
+      `/admin`, click an organization's name and confirm it opens
+      `/admin/organizations/:id` (this page didn't exist before this
+      round — the landing page only listed organizations).
+- [ ] 14a. Platform admin is the platform's highest authority over
+      organization membership: it can change any user's role (including
+      granting/revoking OWNER) and create a user directly inside any org
+      at any role, bypassing the tenant-side "ADMIN cannot invite ADMIN"
+      rule. **[automated]**: `backend/test/integration/adminPanel.test.ts`
+      ("platform admin manages organization membership") covers
+      promote/demote, the zero-owner guard (including under concurrent
+      demotions — a real race caught in review and fixed with the same
+      per-org lock invites use, see `docs/decisions.md` §11), cross-org
+      scoping on both the user id and the org id, admin-created invites
+      still respecting the seat limit, and those invites accepting
+      through the identical flow a tenant-sent one does. **[manual]**: on
+      an org's detail page, click "Create user," make someone an Owner,
+      copy the dev invite link, accept it in an incognito window, then
+      come back and demote the ORIGINAL owner — confirm it succeeds now
+      that two owners exist, then try demoting the last remaining owner
+      and confirm it's refused.
 - [ ] 15. `PATCH /admin/organizations/:id/limits` changes `aiDraftLimit`
       or `seatLimit` and the new value is immediately visible on a
-      re-fetch. **[automated]**
+      re-fetch. **[automated]**. **[manual]**: on an org's detail page,
+      change the "Seat limit" / "AI drafts / month" fields and click
+      "Save limits" — confirm the values persist on reload.
 - [ ] 16. `PATCH /admin/organizations/:id/suspension` with
       `{"suspended": true}`, then confirm a user from that org gets `403`
       on `/auth/login` AND on `/me` with an access token issued *before*
       the suspension (proves it's checked per-request, not just at
-      login). Re-enable and confirm access returns. **[automated]**
+      login). Re-enable and confirm access returns. **[automated]**.
+      **[manual]**: on an org's detail page, click "Suspend
+      organization" and confirm the badge flips to "Suspended"; click
+      "Resume organization" and confirm it flips back.
 - [ ] 17. AI settings (provider/model/on-off) from the panel: **not yet
       built** — depends on the AI drafts feature landing first.
 - [ ] 18. `GET /admin/errors` shows recent error-level entries. Trigger

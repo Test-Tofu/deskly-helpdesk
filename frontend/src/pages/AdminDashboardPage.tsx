@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.js";
 import { AppShell } from "../components/AppShell.js";
 import { PageHeader } from "../components/PageHeader.js";
@@ -8,21 +9,9 @@ import { Alert } from "../components/Alert.js";
 import { adminNavItems } from "../components/Sidebar.js";
 import { BuildingIcon, UsersIcon, SparkleIcon } from "../components/icons.js";
 import { loadSession } from "../lib/tokens.js";
-import { API_URL } from "../lib/config.js";
+import { listOrganizations, type AdminOrganizationSummary } from "../lib/admin.js";
 
-interface AdminOrganization {
-  id: string;
-  name: string;
-  plan: string;
-  subscriptionStatus: string;
-  suspended: boolean;
-  seatLimit: number;
-  seatsUsed: number;
-  aiDraftLimit: number;
-  aiDraftsUsedThisMonth: number;
-}
-
-function statusBadge(org: AdminOrganization) {
+function statusBadge(org: AdminOrganizationSummary) {
   if (org.suspended) return <Badge variant="danger">Suspended</Badge>;
   if (org.subscriptionStatus === "PAST_DUE") return <Badge variant="warning">Past due</Badge>;
   if (org.subscriptionStatus === "CANCELED") return <Badge variant="neutral">Canceled</Badge>;
@@ -30,15 +19,14 @@ function statusBadge(org: AdminOrganization) {
 }
 
 /**
- * Deliberately minimal in DATA, same spirit as DashboardPage.tsx — proves
- * the admin login actually works end to end rather than building the full
- * admin panel (plan editing, suspension, error log) this round. The
- * layout — stat summary + a real table instead of a bare list — is the
- * actual deliverable here.
+ * The platform-wide landing page: every organization, at a glance. Plan
+ * editing, membership management (role changes, creating users), and
+ * suspension all live one click away on AdminOrgDetailPage — this page's
+ * job is just to get the admin to the right organization fast.
  */
 export function AdminDashboardPage() {
   const { admin } = useAuth();
-  const [organizations, setOrganizations] = useState<AdminOrganization[] | null>(null);
+  const [organizations, setOrganizations] = useState<AdminOrganizationSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -46,10 +34,9 @@ export function AdminDashboardPage() {
     if (!session) return;
 
     let cancelled = false;
-    fetch(`${API_URL}/admin/organizations`, { headers: { Authorization: `Bearer ${session.accessToken}` } })
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`status ${res.status}`))))
-      .then((body: { organizations: AdminOrganization[] }) => {
-        if (!cancelled) setOrganizations(body.organizations);
+    listOrganizations(session.accessToken)
+      .then((orgs) => {
+        if (!cancelled) setOrganizations(orgs);
       })
       .catch(() => {
         if (!cancelled) setError("Could not load organizations.");
@@ -102,7 +89,11 @@ export function AdminDashboardPage() {
             <tbody>
               {organizations.map((org) => (
                 <tr key={org.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
-                  <td className="px-5 py-3 font-medium text-slate-900">{org.name}</td>
+                  <td className="px-5 py-3 font-medium text-slate-900">
+                    <Link to={`/admin/organizations/${org.id}`} className="hover:text-deskly-600 hover:underline">
+                      {org.name}
+                    </Link>
+                  </td>
                   <td className="px-5 py-3 text-slate-600">{org.plan}</td>
                   <td className="px-5 py-3">{statusBadge(org)}</td>
                   <td className="px-5 py-3 text-slate-600">
@@ -119,7 +110,7 @@ export function AdminDashboardPage() {
       </div>
 
       <p className="mt-4 text-sm text-slate-400">
-        Changing plans, suspending organizations, and the error log are next features.
+        Click an organization to manage its plan, membership, and suspension.
       </p>
     </AppShell>
   );
