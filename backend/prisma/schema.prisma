@@ -301,3 +301,17 @@ model AuditLog {
   @@index([level, createdAt])
   @@map("audit_logs")
 }
+
+// Single-row platform-wide settings the admin panel edits (feature 6: "AI
+// settings"). Row id is always "singleton" — created lazily on first read.
+// Nothing consumes these yet (AI drafts aren't built); the panel stores the
+// choice so the draft service has one place to read provider/model/on-off.
+model PlatformSetting {
+  id         String   @id @default("singleton")
+  aiEnabled  Boolean  @default(true)
+  aiProvider String   @default("gemini")
+  aiModel    String   @default("gemini-2.5-flash")
+  updatedAt  DateTime @updatedAt
+
+  @@map("platform_settings")
+}

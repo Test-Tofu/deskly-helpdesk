@@ -6,6 +6,7 @@ import { recordEvent } from "../lib/auditLog.js";
 import { startOfCurrentMonth } from "../lib/time.js";
 import { createInvite, withOrgLock } from "../invites/service.js";
 import { env } from "../env.js";
+import { PLAN_LIMITS } from "../billing/plans.js";
 
 /**
  * Platform admin panel API. Every route here legitimately needs
@@ -64,7 +65,10 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
       orderBy: { createdAt: "desc" },
       take: 50
     });
-    return reply.send({ organization: org, recentActivity });
+    const aiDraftsUsedThisMonth = await rawDb.aiUsageEvent.count({
+      where: { organizationId: id, createdAt: { gte: startOfCurrentMonth() } }
+    });
+    return reply.send({ organization: { ...org, aiDraftsUsedThisMonth }, recentActivity });
   });
 
   // DoD #15: change a plan's limits and see the change take effect.
@@ -243,6 +247,101 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
         expired: i.expiresAt < new Date()
       }))
     });
+  });
+
+  // Feature 6: "users" — every user across every organization, searchable.
+  app.get("/admin/users", async (req, reply) => {
+    const query = req.query as { q?: string; limit?: string };
+    const q = query.q?.trim();
+    const take = Math.min(Number(query.limit) || 200, 500);
+    const users = await rawDb.user.findMany({
+      where: q
+        ? {
+            OR: [
+              { email: { contains: q, mode: "insensitive" } },
+              { organization: { name: { contains: q, mode: "insensitive" } } }
+            ]
+          }
+        : undefined,
+      orderBy: { createdAt: "desc" },
+      take,
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        createdAt: true,
+        lockedUntil: true,
+        organization: { select: { id: true, name: true, suspended: true } }
+      }
+    });
+    return reply.send({ users });
+  });
+
+  // Feature 6: "plans" — platform admin sets an org's plan directly (e.g. a
+  // comped Pro account, or undoing a billing mistake). Applies that plan's
+  // standard limits; the existing /limits route can still fine-tune after.
+  // Does not touch Stripe — a Stripe-managed subscription is still canceled
+  // through the org's own downgrade or the Stripe dashboard.
+  const setPlanSchema = z.object({
+    plan: z.enum(["FREE", "PRO"]),
+    subscriptionStatus: z.enum(["ACTIVE", "PAST_DUE", "CANCELED"]).optional()
+  });
+  app.patch("/admin/organizations/:id/plan", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = setPlanSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid input", details: parsed.error.flatten().fieldErrors });
+    }
+    const limits = PLAN_LIMITS[parsed.data.plan];
+    const org = await rawDb.organization
+      .update({
+        where: { id },
+        data: {
+          plan: parsed.data.plan,
+          subscriptionStatus: parsed.data.subscriptionStatus ?? "ACTIVE",
+          seatLimit: limits.seatLimit,
+          aiDraftLimit: limits.aiDraftLimit
+        }
+      })
+      .catch(() => null);
+    if (!org) {
+      return reply.code(404).send({ error: "Organization not found" });
+    }
+    await recordEvent({
+      level: "info",
+      message: `Platform admin set plan to ${parsed.data.plan}`,
+      organizationId: id,
+      context: { adminId: req.platformAdmin?.id }
+    });
+    return reply.send({ organization: org });
+  });
+
+  // Feature 6: "AI settings" — one platform-wide row (see PlatformSetting).
+  app.get("/admin/settings/ai", async (_req, reply) => {
+    const settings = await rawDb.platformSetting.upsert({ where: { id: "singleton" }, update: {}, create: { id: "singleton" } });
+    return reply.send({ settings });
+  });
+  const aiSettingsSchema = z.object({
+    aiEnabled: z.boolean().optional(),
+    aiProvider: z.string().trim().min(1).max(60).optional(),
+    aiModel: z.string().trim().min(1).max(120).optional()
+  });
+  app.patch("/admin/settings/ai", async (req, reply) => {
+    const parsed = aiSettingsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid input", details: parsed.error.flatten().fieldErrors });
+    }
+    const settings = await rawDb.platformSetting.upsert({
+      where: { id: "singleton" },
+      update: parsed.data,
+      create: { id: "singleton", ...parsed.data }
+    });
+    await recordEvent({
+      level: "info",
+      message: "Platform admin changed AI settings",
+      context: { changes: parsed.data, adminId: req.platformAdmin?.id }
+    });
+    return reply.send({ settings });
   });
 
   // DoD #18: recent errors and alerts.

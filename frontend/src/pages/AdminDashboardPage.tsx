@@ -28,6 +28,7 @@ export function AdminDashboardPage() {
   const { admin } = useAuth();
   const [organizations, setOrganizations] = useState<AdminOrganizationSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
 
   useEffect(() => {
     const session = loadSession();
@@ -55,6 +56,15 @@ export function AdminDashboardPage() {
     { seatsUsed: 0, aiDrafts: 0 }
   );
 
+  const needle = search.trim().toLowerCase();
+  const visibleOrganizations = (organizations ?? []).filter(
+    (org) =>
+      !needle ||
+      org.name.toLowerCase().includes(needle) ||
+      org.slug.toLowerCase().includes(needle) ||
+      org.plan.toLowerCase().includes(needle)
+  );
+
   return (
     <AppShell navItems={adminNavItems}>
       <PageHeader
@@ -68,7 +78,15 @@ export function AdminDashboardPage() {
         <StatCard icon={SparkleIcon} label="AI drafts this month" value={totals?.aiDrafts ?? "—"} />
       </div>
 
-      <div className="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+      <input
+        type="search"
+        placeholder="Search organizations by name, slug, or plan…"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        className="mt-6 w-full max-w-sm rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-deskly-500 focus:ring-2 focus:ring-deskly-500/40"
+      />
+
+      <div className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         {error ? (
           <div className="p-5">
             <Alert variant="error">{error}</Alert>
@@ -87,7 +105,7 @@ export function AdminDashboardPage() {
               </tr>
             </thead>
             <tbody>
-              {organizations.map((org) => (
+              {visibleOrganizations.map((org) => (
                 <tr key={org.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
                   <td className="px-5 py-3 font-medium text-slate-900">
                     <Link to={`/admin/organizations/${org.id}`} className="hover:text-deskly-600 hover:underline">
@@ -104,6 +122,13 @@ export function AdminDashboardPage() {
                   </td>
                 </tr>
               ))}
+              {visibleOrganizations.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-5 py-6 text-center text-slate-400">
+                    No organizations match.
+                  </td>
+                </tr>
+              ) : null}
             </tbody>
           </table>
         ) : null}

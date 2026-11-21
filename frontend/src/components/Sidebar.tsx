@@ -1,7 +1,7 @@
 import type { ComponentType, SVGProps } from "react";
 import { NavLink } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.js";
-import { HomeIcon, ShieldIcon, GearIcon, LogoutIcon, TicketIcon, UsersIcon, CreditCardIcon } from "./icons.js";
+import { HomeIcon, ShieldIcon, GearIcon, LogoutIcon, TicketIcon, UsersIcon, CreditCardIcon, AlertIcon, SparkleIcon } from "./icons.js";
 
 export interface SidebarNavItem {
   label: string;
@@ -49,7 +49,7 @@ export function Sidebar({ navItems }: SidebarProps) {
             {/* `end` only for "/" — otherwise it would never match a nested
                 route like /tickets/:id, and "/" alone would need `end` to
                 avoid matching every route as a prefix. */}
-            <NavLink to={item.path} end={item.path === "/"} className={({ isActive }) => navLinkClass(isActive)}>
+            <NavLink to={item.path} end={item.path === "/" || item.path === "/admin"} className={({ isActive }) => navLinkClass(isActive)}>
               <item.icon className="h-5 w-5 opacity-80 group-hover:opacity-100" aria-hidden="true" />
               {item.label}
             </NavLink>
@@ -93,6 +93,8 @@ export const dashboardNavItems: SidebarNavItem[] = [
 ];
 
 export const adminNavItems: SidebarNavItem[] = [
-  // Extend as admin-panel pages land (plan limits, suspensions, errors).
-  { label: "Organizations", path: "/admin", icon: ShieldIcon }
+  { label: "Organizations", path: "/admin", icon: ShieldIcon },
+  { label: "Users", path: "/admin/users", icon: UsersIcon },
+  { label: "Errors", path: "/admin/errors", icon: AlertIcon },
+  { label: "AI settings", path: "/admin/ai-settings", icon: SparkleIcon }
 ];

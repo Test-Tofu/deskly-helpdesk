@@ -33,6 +33,9 @@ export interface AdminOrganizationDetail {
   suspended: boolean;
   seatLimit: number;
   aiDraftLimit: number;
+  aiDraftsUsedThisMonth: number;
+  stripeCustomerId: string | null;
+  stripeSubscriptionId: string | null;
   users: AdminOrgUser[];
 }
 
@@ -149,4 +152,64 @@ export async function createOrganizationInvite(
     method: "POST",
     body: JSON.stringify(input)
   })) as { invite: AdminInvite; devInviteLink?: string };
+}
+
+export interface AdminUserRow {
+  id: string;
+  email: string;
+  role: OrgRole;
+  createdAt: string;
+  lockedUntil: string | null;
+  organization: { id: string; name: string; suspended: boolean };
+}
+
+export async function listAllUsers(accessToken: string, q?: string): Promise<AdminUserRow[]> {
+  const query = q ? `?q=${encodeURIComponent(q)}` : "";
+  const body = (await authedFetch(`/admin/users${query}`, accessToken)) as { users: AdminUserRow[] };
+  return body.users;
+}
+
+export async function setOrganizationPlan(
+  accessToken: string,
+  id: string,
+  plan: "FREE" | "PRO",
+  subscriptionStatus?: "ACTIVE" | "PAST_DUE" | "CANCELED"
+): Promise<AdminOrganizationDetail> {
+  const body = (await authedFetch(`/admin/organizations/${id}/plan`, accessToken, {
+    method: "PATCH",
+    body: JSON.stringify({ plan, subscriptionStatus })
+  })) as { organization: AdminOrganizationDetail };
+  return body.organization;
+}
+
+export interface AdminErrorEntry {
+  id: string;
+  level: string;
+  message: string;
+  organizationId: string | null;
+  createdAt: string;
+}
+
+export async function listErrors(accessToken: string, level: "error" | "warn" | "info"): Promise<AdminErrorEntry[]> {
+  const body = (await authedFetch(`/admin/errors?level=${level}&limit=200`, accessToken)) as { errors: AdminErrorEntry[] };
+  return body.errors;
+}
+
+export interface AiSettings {
+  aiEnabled: boolean;
+  aiProvider: string;
+  aiModel: string;
+}
+
+export async function getAiSettings(accessToken: string): Promise<AiSettings> {
+  const body = (await authedFetch("/admin/settings/ai", accessToken)) as { settings: AiSettings };
+  return body.settings;
+}
+
+export async function updateAiSettings(accessToken: string, changes: Partial<AiSettings>): Promise<AiSettings> {
+  const body = (await authedFetch("/admin/settings/ai", accessToken, {
+    method: "PATCH",
+    body: JSON.stringify(changes)
+  })) as { settings: AiSettings };
+  return body.settings;
 }

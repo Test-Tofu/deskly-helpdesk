@@ -13,6 +13,7 @@ import {
   getOrganization,
   updateOrganizationLimits,
   setOrganizationSuspension,
+  setOrganizationPlan,
   changeUserRole,
   listOrganizationInvites,
   ApiError,
@@ -102,6 +103,17 @@ export function AdminOrgDetailPage() {
       setError(err instanceof Error ? err.message : "Could not save limits.");
     } finally {
       setIsSavingLimits(false);
+    }
+  }
+
+  async function handleSetPlan(plan: "FREE" | "PRO") {
+    if (!id) return;
+    setError(null);
+    try {
+      await setOrganizationPlan(accessToken, id, plan);
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not change the plan.");
     }
   }
 
@@ -251,7 +263,43 @@ export function AdminOrgDetailPage() {
             </div>
 
             <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-              <h2 className="text-sm font-semibold text-slate-700">Plan limits</h2>
+              <h2 className="text-sm font-semibold text-slate-700">Plan &amp; billing</h2>
+              <dl className="flex flex-col gap-1.5 text-sm">
+                <div className="flex justify-between">
+                  <dt className="text-slate-500">Plan</dt>
+                  <dd className="font-medium text-slate-900">{org.plan}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-slate-500">Billing state</dt>
+                  <dd className="font-medium text-slate-900">{org.subscriptionStatus}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-slate-500">Stripe</dt>
+                  <dd className="font-medium text-slate-900">{org.stripeSubscriptionId ? "Subscribed" : "None"}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-slate-500">Seats</dt>
+                  <dd className="font-medium text-slate-900">
+                    {org.users.length} / {org.seatLimit}
+                  </dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-slate-500">AI drafts this month</dt>
+                  <dd className="font-medium text-slate-900">
+                    {org.aiDraftsUsedThisMonth} / {org.aiDraftLimit}
+                  </dd>
+                </div>
+              </dl>
+              <div className="flex gap-2">
+                <Button variant="secondary" className="flex-1" disabled={org.plan === "FREE"} onClick={() => void handleSetPlan("FREE")}>
+                  Set Free
+                </Button>
+                <Button variant="secondary" className="flex-1" disabled={org.plan === "PRO"} onClick={() => void handleSetPlan("PRO")}>
+                  Set Pro
+                </Button>
+              </div>
+              <p className="text-xs text-slate-400">Setting a plan applies its standard limits. It doesn&rsquo;t touch Stripe.</p>
+              <h2 className="mt-3 border-t border-slate-100 pt-3 text-sm font-semibold text-slate-700">Plan limits</h2>
               <TextField
                 label="Seat limit"
                 type="number"
