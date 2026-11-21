@@ -149,7 +149,28 @@ check the token still verifies) can't recover the admin's email —
 `AdminDashboardPage` shows a blank "Signed in as platform admin" until a
 real login happens in that browser session. Listed under "what was cut."
 
-## 6. What was cut this round
+## 6. Sidebar shared between the tenant and admin shells
+
+One `Sidebar` component (`frontend/src/components/Sidebar.tsx`), wrapped
+by `AppShell`, renders every logged-in page for BOTH account kinds —
+the "normal pages" list at the top is passed in as `navItems`
+(`dashboardNavItems` vs `adminNavItems`), so a tenant page and an admin
+page look consistent without being the same route tree.
+
+The "Admin" shortcut button is the one piece that's genuinely different
+per kind: it's shown on the tenant shell (`showAdminLink`) as a
+convenience, and omitted on the admin shell itself — a link to the page
+you're already standing on is noise, not navigation. Clicking it as a
+non-admin bounces to `/login` via `RequireAuth`'s existing kind check
+(decision #1's separation again) — that's accepted, existing behavior,
+not a new gap introduced by adding the button.
+
+`/settings` is a single shared route, reachable by either kind, backed
+by a new `RequireAuth kind="any"` mode (requires *some* session, not a
+specific one) — otherwise the Settings button would need its own
+`/admin/settings` duplicate for no actual settings yet to differ on.
+
+## 7. What was cut this round
 
 Scope for this pass: Docker Postgres, JWT auth (signup/login/refresh/logout/
 password reset), multitenancy enforcement at the data layer, platform admin
@@ -157,9 +178,10 @@ login + a working subset of the admin panel (list orgs, view one org,
 change plan limits, suspend/re-enable, view recent errors), lockout +
 rate-limiting, structured/redacted logging, the full unit + integration
 test suite for all of the above, and (this round) the customer login page
-+ a minimal authenticated landing page wired to it, plus letting the same
++ a minimal authenticated landing page wired to it, letting the same
 login page fall back to admin credentials and a minimal admin landing
-page listing organizations.
+page listing organizations, and a shared sidebar/navigation shell for
+every logged-in page.
 
 Cut, deliberately, for later rounds (not forgotten — tracked here per the
 brief's "what you cut, and why"):
@@ -187,6 +209,8 @@ brief's "what you cut, and why"):
   recent errors). The admin landing page only lists organizations — the
   backend routes for the others already exist and are tested
   (`backend/src/admin/routes.ts`); none have a page yet.
+- **A real settings page.** `/settings` is a placeholder (decision #6) —
+  nothing exists yet for either account kind to actually configure.
 - **httpOnly-cookie token storage** (see decision #4) — the backend would
   need to set `Set-Cookie` instead of returning tokens in the JSON body.
   Worth doing before this goes to a real production audience; not worth

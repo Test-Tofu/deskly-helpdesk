@@ -55,6 +55,16 @@ checked and what you did not," rather than silently skipping it.
       Then confirm a customer's credentials on that same form still land
       on `/`, never `/admin` — the fallback only ever upgrades a *failed*
       tenant attempt, it never runs for one that already succeeded.
+- [ ] 12-sidebar. **[manual]** As a customer on `/`: confirm the sidebar
+      shows the logo/title, "Dashboard," then — separated at the bottom —
+      "Admin," "Settings," a divider, and "Log out," in that order.
+      Clicking "Admin" while logged in as a customer should bounce to
+      `/login` (expected — see `docs/decisions.md` #6). As the platform
+      admin on `/admin`: confirm the SAME sidebar shows "Organizations"
+      at top and "Settings"/"Log out" at the bottom, but no "Admin" link
+      (you're already there). "Log out" from either page returns you to
+      `/login` and clears the session (a page reload then shows the
+      login form, not a flash of the dashboard).
 - [ ] 13. `GET /admin/organizations` lists every org with plan, seats
       used, AI drafts used this month, and subscription status.
       **[automated]**

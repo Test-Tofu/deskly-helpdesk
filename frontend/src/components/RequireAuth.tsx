@@ -7,9 +7,11 @@ import type { AccountKind } from "../lib/tokens.js";
  * `kind` picks which of the two separate sessions this route needs — a
  * tenant session on an admin-only route (or vice versa) redirects to
  * /login exactly like having no session at all, since "logged in as the
- * wrong kind of account" isn't partial access, it's no access.
+ * wrong kind of account" isn't partial access, it's no access. `"any"`
+ * (used by /settings, which both kinds can reach) only requires SOME
+ * session to exist, tenant or admin.
  */
-export function RequireAuth({ kind, children }: { kind: AccountKind; children: ReactElement }) {
+export function RequireAuth({ kind, children }: { kind: AccountKind | "any"; children: ReactElement }) {
   const { accountKind, isLoadingInitialSession } = useAuth();
 
   if (isLoadingInitialSession) {
@@ -23,7 +25,8 @@ export function RequireAuth({ kind, children }: { kind: AccountKind; children: R
     );
   }
 
-  if (accountKind !== kind) {
+  const satisfied = kind === "any" ? accountKind !== null : accountKind === kind;
+  if (!satisfied) {
     return <Navigate to="/login" replace />;
   }
 
