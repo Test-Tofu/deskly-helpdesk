@@ -226,7 +226,168 @@ the ticket detail page. A full drag-and-drop Kanban is real engineering
 the feature list never asked for; the column layout is what makes it
 read as Jira-like, not the drag interaction.
 
-## 9. What was cut this round
+## 9. Invites: token-based, seat-enforced, OWNER can grant ADMIN, ADMIN cannot
+
+Feature list item 3 ("owners and admins can invite people to their
+organization"), gated by `Organization.seatLimit` (feature 5's "3 seats"
+free / "25 seats" pro). A few choices worth explaining:
+
+- **Token-based, not owner-sets-a-password.** An owner/admin enters an
+  email + role, the backend generates an opaque token (same
+  `generateOpaqueToken()`/hash-at-rest pattern as password reset,
+  `backend/src/auth/password.ts`), and the invitee visits
+  `/accept-invite?token=...` to set their *own* password. An owner typing
+  in a password for someone else is a bad habit worth not building a UI
+  for, even internally. No email provider exists yet (same gap as password
+  reset — `env.EMAIL_DELIVERY`), so the link is returned directly in the
+  API response and shown on screen (`devInviteLink`) instead of silently
+  dropped.
+- **A seat counts a pending invite, not just a user.** Without that, an
+  owner at a 3-seat limit could send five invites in one batch (each
+  individually under the limit) and have all five accepted, overselling
+  the plan the moment the second one lands. `countSeatsInUse()`
+  (`backend/src/invites/routes.ts`) counts `users + pending unexpired
+  invites`, and the check runs again at *accept* time too — the limit
+  could have been lowered, or another invite accepted, in the time
+  between an invite being sent and opened.
+- **The seat check and the write are inside one locked transaction, not
+  two separate reads.** Caught in review, not guessed at: the first draft
+  ran `countSeatsInUse()` then `invite.create()`/`user.create()` as two
+  separate statements, which is a check-then-act race — two concurrent
+  `POST /invites` for the same org's last open seat (or two concurrent
+  submits of the same invite email) could both read "room available"
+  before either commits, overselling the seat or creating duplicate
+  pending invites. Fixed with `withOrgLock()`: every seat-affecting
+  request for one organization runs inside a transaction holding a
+  Postgres advisory lock (`pg_advisory_xact_lock(hashtext(organizationId))`)
+  for that org, so the count-then-write is atomic against every other
+  request for the same org. Regression tests fire 5 concurrent invites at
+  a 1-seat opening and 5 concurrent invites at the same email, asserting
+  exactly one of each wins; a third fires two concurrent accepts of the
+  *same* token and asserts exactly one user gets created, not two
+  colliding on the `User` unique constraint.
+- **OWNER can invite ADMIN; ADMIN can only invite AGENT.** Not in the zod
+  schema (it depends on who's calling) — enforced in the route handler.
+  Letting an ADMIN mint another ADMIN is an unnecessary privilege-
+  escalation path for a role the brief only ever describes as "owner or
+  admin" acting together, never admin-over-admin.
+- **No invite for OWNER.** An organization gets exactly one owner, at
+  signup. Transferring ownership isn't in the feature list; not built.
+- **No resend.** Revoking and re-inviting is one extra click and reuses
+  the exact same create/delete routes, instead of a third endpoint whose
+  only job is "delete this one and make a new one."
+- **The Team page is visible to every role, the invite/revoke controls are
+  owner/admin-only.** An agent can usefully see who their teammates are;
+  they just can't add or remove them. The backend refuses those actions
+  with 403 regardless of what the frontend shows — the frontend gating is
+  about not offering a button that would fail, not the actual enforcement.
+
+## 10. Stripe billing: self-serve signup stays free, checkout is an in-app upgrade
+
+Feature list item 5. The first design on the table (pay first, platform
+admin manually provisions a login, emails the owner their credentials) was
+rejected before building anything — it removes self-serve signup entirely,
+and definition-of-done.md #1 is "sign up as a new user, and get a new
+organization," tried by the reviewer directly. Shipped instead:
+
+- **Signup is unchanged and still free.** Every new organization lands on
+  FREE (schema defaults: 3 seats, 50 AI drafts/month — `prisma/schema.prisma`,
+  matching the feature list exactly). No payment gate before an owner can
+  use the app at all.
+- **Upgrade is a button on `/billing`, not a precondition for having an
+  account.** `POST /billing/checkout-session` creates (or reuses) a Stripe
+  Customer and starts a real Stripe Checkout Session (test mode) for the
+  one PRO-plan recurring Price, then redirects the browser there. Owner/
+  admin-only (definition-of-done.md #11), same `requireRole()` pattern as
+  invites.
+- **The webhook is the source of truth for anything that happens on
+  Stripe's own page — downgrade is different, and goes through the
+  response Stripe just gave us.** `checkout.session.completed` (via
+  `POST /billing/webhook`) is what actually flips an org to PRO — the
+  success redirect alone proves nothing (anyone can open that URL; only a
+  verified webhook event proves Stripe actually confirmed payment).
+  `customer.subscription.updated`/`.deleted` keep `subscriptionStatus` in
+  sync with Stripe's own view (a failed card, a dunning-cycle cancellation)
+  independent of anything our frontend does. Downgrade, by contrast, is an
+  action WE initiate (`POST /billing/downgrade`) — by the time
+  `stripe.subscriptions.cancel()` returns, we already hold Stripe's
+  authoritative confirmation, so the route updates the organization in that
+  same request instead of making the owner wait on an async webhook
+  round-trip for their own button click. The later `customer.subscription.
+  deleted` webhook for that same cancellation is a harmless no-op resync.
+- **Webhook signature verification needs the raw request body, not
+  Fastify's parsed JSON.** `POST /billing/webhook` is registered inside its
+  own `app.register()` with a dedicated `addContentTypeParser` that keeps
+  the body as a `Buffer` — scoped to that one route's encapsulation
+  context, same reasoning as every other `app.register()` boundary in this
+  codebase (`backend/src/app.ts`), so no other route's JSON body parsing is
+  affected.
+- **The seat-limit/duplicate-invite race the invites feature already fixed
+  (decision #9) has no billing equivalent to re-litigate here** — plan
+  upgrades/downgrades aren't check-then-act against a shared counter the
+  way seats are; each organization's plan row is updated by its own id,
+  and Stripe's subscription id is `@unique` on `Organization` so two orgs
+  can never be mapped to the same subscription even under a webhook race.
+- **Stripe test mode throughout**, per the feature list's explicit
+  allowance. `STRIPE_SECRET_KEY`/`STRIPE_WEBHOOK_SECRET`/
+  `STRIPE_PRICE_ID_PRO` are optional at the env-schema level (`src/env.ts`)
+  — unset, every billing route returns a clear 503 instead of the server
+  refusing to start, so a from-scratch clone can run every other feature
+  and the full non-billing test suite without a Stripe account at all. The
+  entire `stripe` package is mocked in
+  `backend/test/integration/billing.test.ts` — no real network calls, no
+  account needed to run the suite.
+- **`checkout.session.completed` doesn't grant Pro by itself — it retrieves
+  the subscription and checks its REAL status.** Caught in review, not
+  guessed at: a subscription-mode Checkout Session can fire `completed`
+  while the subscription itself is still `incomplete` (3D Secure, an async
+  payment method) — Stripe's own docs call this out. The original handler
+  hardcoded `plan: "PRO", subscriptionStatus: "ACTIVE"` on that event
+  alone, which would grant paid access before payment actually confirmed.
+  Fixed by extracting `syncSubscriptionStatus()`, shared by both
+  `checkout.session.completed` (after an explicit `subscriptions.retrieve`)
+  and `customer.subscription.updated` — whichever event actually carries
+  `status: "active"` is the one that grants Pro. This also closed a second
+  gap the first version had: `customer.subscription.updated` previously
+  only ever synced `subscriptionStatus`, so if checkout completed while
+  `incomplete` and the subscription later became `active`, nothing would
+  ever upgrade the org — `syncSubscriptionStatus` now does that too.
+- **`POST /billing/checkout-session` refuses a second checkout while an
+  earlier one is still open.** The only pre-existing guard
+  (`plan === "PRO" && subscriptionStatus === "ACTIVE"`) only catches a
+  previously-COMPLETED upgrade — nothing stopped two tabs on `/billing`,
+  or a retry after a slow redirect, from starting two separate Checkout
+  Sessions on one Stripe customer while the org was still Free. If both
+  were completed, Stripe would end up charging for two active
+  subscriptions. Fixed with `stripe.checkout.sessions.list({ customer,
+  status: "open" })` before creating a new session — a real network check
+  against Stripe's own view of in-flight checkouts, not a local lock,
+  since the thing being guarded against spans the user's browser behavior
+  across requests Stripe itself mediates, not a single request's
+  check-then-act.
+- **Downgrade resyncs to Free even when Stripe's cancel call itself
+  fails.** `stripe.subscriptions.cancel()` throws if the subscription is
+  already gone on Stripe's side (dashboard cancellation, or the webhook
+  just hasn't arrived yet) — not `BillingNotConfiguredError`, so it used
+  to fall through to a raw 500 instead of the same clean resync the
+  adjacent "no `stripeSubscriptionId` on record" case already got. Both
+  paths now converge on one resync-and-respond block regardless of how
+  they got there, logged as a `warn` (Stripe already agreeing with us
+  isn't an error) rather than swallowed silently.
+- **Downgrade's response now carries the full `BillingPlan` shape**
+  (`seatsUsed`/`aiDraftsUsedThisMonth` included) instead of a 4-field
+  subset — the frontend type declared 6 fields for this call all along;
+  it only worked because the one call site merges onto the previous
+  state (`{ ...prev, ...updated }`) rather than replacing it outright.
+- **Not built: the Billing Portal, proration, multiple seats per price,
+  invoices/receipts UI, and a trial period.** Stripe's hosted Billing
+  Portal would be the more complete long-term answer for self-service plan
+  management (payment method updates, invoice history) but needs its own
+  dashboard configuration step a reviewer running this fresh wouldn't have
+  — a plain Checkout Session + our own downgrade button needed nothing
+  external to configure beyond one Price id.
+
+## 11. What was cut this round
 
 Scope for this pass: Docker Postgres, JWT auth (signup/login/refresh/logout/
 password reset), multitenancy enforcement at the data layer, platform admin
@@ -237,18 +398,22 @@ test suite for all of the above, the customer login page + a minimal
 authenticated landing page wired to it, letting the same login page fall
 back to admin credentials and a minimal admin landing page listing
 organizations, a shared sidebar/navigation shell for every logged-in
-page, and (this round) tickets end to end — create/list/view/update,
-comments, a Jira-style board with priority and assignment, all scoped to
-the organization exactly like everything else.
+page, tickets end to end — create/list/view/update, comments, a
+Jira-style board with priority and assignment, all scoped to the
+organization exactly like everything else, and (this round) invites
+(token-based, seat-enforced, owner/admin-only) and Stripe billing
+(self-serve free signup, in-app upgrade/downgrade, webhook-driven plan
+state, test mode throughout).
 
 Cut, deliberately, for later rounds (not forgotten — tracked here per the
 brief's "what you cut, and why"):
 
-- **Invite flow** (feature 2's "owners and admins can invite people").
-  `Invite` model already exists in the schema; the route and email-link UX
-  don't exist yet.
-- **AI drafts** (feature 4) and **Stripe billing** (feature 5) — now that
-  tickets exist, these are next.
+- **AI drafts** (feature 4) — now that invites and billing exist, this is
+  next. `AiUsageEvent` (the table billing's usage counter already reads
+  from) exists in the schema; the actual "draft a reply" route and the
+  local-Claude-Code-backed LLM service don't exist yet.
+- **Stripe Billing Portal, proration, invoices/receipts UI, trial
+  periods.** See decision #10.
 - **Alerting on 5xx** (feature 11's "sends one alert, not a flood") — the
   audit-log side of this is done (`recordEvent`, `/admin/errors`); the
   actual outbound alert (Sentry, see the note below) isn't wired up yet.
@@ -267,12 +432,12 @@ brief's "what you cut, and why"):
   (`backend/src/admin/routes.ts`); none have a page yet.
 - **A real settings page.** `/settings` is a placeholder (decision #6) —
   nothing exists yet for either account kind to actually configure.
-- **Drag-and-drop on the ticket board, ticket deletion, labels/tags, a
-  team-members page, and board-side pagination.** The board fetches up
-  to 100 tickets per load (decision #8) — fine at demo scale, not
-  something a growing org should rely on; `GET /tickets` already
-  supports `limit`/`offset` server-side, only the UI doesn't use them
-  yet.
+- **Drag-and-drop on the ticket board, ticket deletion, labels/tags, and
+  board-side pagination.** The board fetches up to 100 tickets per load
+  (decision #8) — fine at demo scale, not something a growing org should
+  rely on; `GET /tickets` already supports `limit`/`offset` server-side,
+  only the UI doesn't use them yet.
+- **Invite resend, and transferring ownership.** See decision #9.
 - **httpOnly-cookie token storage** (see decision #4) — the backend would
   need to set `Set-Cookie` instead of returning tokens in the JSON body.
   Worth doing before this goes to a real production audience; not worth

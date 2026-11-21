@@ -3,6 +3,7 @@ import { z } from "zod";
 import { rawDb } from "../db.js";
 import { authenticateAdmin } from "../middleware/authenticateAdmin.js";
 import { recordEvent } from "../lib/auditLog.js";
+import { startOfCurrentMonth } from "../lib/time.js";
 
 /**
  * Platform admin panel API. Every route here legitimately needs
@@ -122,9 +123,4 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
     });
     return reply.send({ errors });
   });
-}
-
-function startOfCurrentMonth(): Date {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), 1);
 }

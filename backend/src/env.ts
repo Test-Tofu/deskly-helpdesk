@@ -22,7 +22,20 @@ const envSchema = z.object({
   // No real email provider wired up yet (feature list allows showing the
   // invite/reset link "on screen or in the logs" instead). This flag makes
   // that an explicit, reviewable decision instead of a silent no-op.
-  EMAIL_DELIVERY: z.enum(["console", "none"]).default("console")
+  EMAIL_DELIVERY: z.enum(["console", "none"]).default("console"),
+
+  // Stripe test-mode credentials (feature 5). STRIPE_SECRET_KEY and
+  // STRIPE_WEBHOOK_SECRET are optional at the env-schema level — a
+  // from-scratch clone can run every OTHER feature (and the full non-
+  // billing test suite) without a Stripe account. src/billing/routes.ts
+  // itself refuses every billing request with a clear error if they're
+  // unset, instead of the server crashing to start at all.
+  STRIPE_SECRET_KEY: z.string().optional(),
+  STRIPE_WEBHOOK_SECRET: z.string().optional(),
+  // A single recurring Price (monthly) for the PRO plan, created once in
+  // the Stripe test dashboard. There's no Price for FREE — nothing is ever
+  // charged for it, so there's nothing to check out into.
+  STRIPE_PRICE_ID_PRO: z.string().optional()
 });
 
 export type Env = z.infer<typeof envSchema>;

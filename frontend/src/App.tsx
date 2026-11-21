@@ -7,6 +7,9 @@ import { AdminDashboardPage } from "./pages/AdminDashboardPage.js";
 import { SettingsPage } from "./pages/SettingsPage.js";
 import { TicketsBoardPage } from "./pages/TicketsBoardPage.js";
 import { TicketDetailPage } from "./pages/TicketDetailPage.js";
+import { TeamPage } from "./pages/TeamPage.js";
+import { BillingPage } from "./pages/BillingPage.js";
+import { AcceptInvitePage } from "./pages/AcceptInvitePage.js";
 
 export default function App() {
   return (
@@ -14,6 +17,7 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/accept-invite" element={<AcceptInvitePage />} />
           <Route
             path="/"
             element={
@@ -35,6 +39,22 @@ export default function App() {
             element={
               <RequireAuth kind="tenant">
                 <TicketDetailPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/team"
+            element={
+              <RequireAuth kind="tenant">
+                <TeamPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/billing"
+            element={
+              <RequireAuth kind="tenant">
+                <BillingPage />
               </RequireAuth>
             }
           />
