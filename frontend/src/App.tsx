@@ -5,6 +5,8 @@ import { LoginPage } from "./pages/LoginPage.js";
 import { DashboardPage } from "./pages/DashboardPage.js";
 import { AdminDashboardPage } from "./pages/AdminDashboardPage.js";
 import { SettingsPage } from "./pages/SettingsPage.js";
+import { TicketsBoardPage } from "./pages/TicketsBoardPage.js";
+import { TicketDetailPage } from "./pages/TicketDetailPage.js";
 
 export default function App() {
   return (
@@ -17,6 +19,22 @@ export default function App() {
             element={
               <RequireAuth kind="tenant">
                 <DashboardPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/tickets"
+            element={
+              <RequireAuth kind="tenant">
+                <TicketsBoardPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/tickets/:id"
+            element={
+              <RequireAuth kind="tenant">
+                <TicketDetailPage />
               </RequireAuth>
             }
           />

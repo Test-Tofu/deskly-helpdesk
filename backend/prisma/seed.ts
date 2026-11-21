@@ -64,12 +64,55 @@ async function main() {
     }
   });
 
+  // A spread of statuses/priorities/assignees (including one unassigned,
+  // one agent-created, one with comments) so the ticket board looks like
+  // a real one immediately, not four identical rows.
   await db.ticket.createMany({
     data: [
-      { organizationId: freeOrg.id, subject: "Order #1021 never arrived", status: "OPEN", createdByUserId: freeAgent.id },
-      { organizationId: freeOrg.id, subject: "Refund request for damaged item", status: "PENDING", createdByUserId: freeOwner.id },
-      { organizationId: proOrg.id, subject: "API integration question", status: "OPEN", createdByUserId: proOwner.id },
-      { organizationId: proOrg.id, subject: "Billing discrepancy on invoice #88", status: "RESOLVED", createdByUserId: proOwner.id }
+      {
+        organizationId: freeOrg.id,
+        subject: "Order #1021 never arrived",
+        description: "Customer says tracking has shown no movement for 9 days.",
+        status: "OPEN",
+        priority: "HIGH",
+        createdByUserId: freeAgent.id,
+        assignedToUserId: freeAgent.id
+      },
+      {
+        organizationId: freeOrg.id,
+        subject: "Refund request for damaged item",
+        description: "Item arrived cracked. Photos attached in the original email.",
+        status: "PENDING",
+        priority: "MEDIUM",
+        createdByUserId: freeOwner.id,
+        assignedToUserId: null
+      },
+      {
+        organizationId: proOrg.id,
+        subject: "API integration question",
+        description: "Customer is asking how webhook retries are backed off.",
+        status: "OPEN",
+        priority: "LOW",
+        createdByUserId: proOwner.id,
+        assignedToUserId: proOwner.id
+      },
+      {
+        organizationId: proOrg.id,
+        subject: "Billing discrepancy on invoice #88",
+        description: "Charged for 30 seats, contract says 25.",
+        status: "RESOLVED",
+        priority: "URGENT",
+        createdByUserId: proOwner.id,
+        assignedToUserId: proOwner.id
+      }
+    ]
+  });
+
+  const refundTicket = await db.ticket.findFirstOrThrow({ where: { subject: "Refund request for damaged item" } });
+  await db.comment.createMany({
+    data: [
+      { ticketId: refundTicket.id, authorUserId: freeOwner.id, body: "Approved — processing the refund today." },
+      { ticketId: refundTicket.id, authorUserId: freeAgent.id, body: "Refund issued, confirmation emailed to the customer." }
     ]
   });
 

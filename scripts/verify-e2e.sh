@@ -82,6 +82,7 @@ ACCESS_A=$(jsonField ".accessToken")
 CODE=$(req POST /auth/signup "{\"organizationName\":\"E2E Org B $RUN_ID\",\"email\":\"e2e-b-$RUN_ID@test.local\",\"password\":\"Correct-Horse-9-Battery\"}")
 check "signup creates org B" "201" "$CODE"
 ORG_B_ID=$(jsonField ".organization.id")
+ACCESS_B=$(jsonField ".accessToken")
 
 check "org A and org B have different ids" "false" "$([ "$ORG_A_ID" = "$ORG_B_ID" ] && echo true || echo false)"
 
@@ -100,6 +101,24 @@ CODE=$(req POST /auth/login "{\"email\":\"e2e-a-$RUN_ID@test.local\",\"password\
 check "OLD password now rejected" "401" "$CODE"
 CODE=$(req POST /auth/login "{\"email\":\"e2e-a-$RUN_ID@test.local\",\"password\":\"A-New-Passw0rd-123\"}")
 check "NEW password works" "200" "$CODE"
+
+echo; echo "-- Ticket isolation (the requirement this feature was built around) --"
+CODE=$(req POST /tickets "{\"subject\":\"Org A private ticket $RUN_ID\"}" "$ACCESS_A")
+check "org A can create a ticket" "201" "$CODE"
+TICKET_A_ID=$(jsonField ".ticket.id")
+
+CODE=$(req GET "/tickets/$TICKET_A_ID" "" "$ACCESS_B")
+check "org B gets 404 (not 403, not someone else's data) fetching org A's ticket by id" "404" "$CODE"
+
+CODE=$(req POST "/tickets/$TICKET_A_ID/comments" "{\"body\":\"sneaky\"}" "$ACCESS_B")
+check "org B gets 404 trying to comment on org A's ticket" "404" "$CODE"
+
+CODE=$(req GET /tickets "" "$ACCESS_B")
+check "org B's own ticket list never includes org A's ticket" "0" "$(jsonLength ".tickets")"
+[ "$CODE" = "200" ] || echo "  [FAIL] org B's ticket list request itself failed ($CODE)"
+
+CODE=$(req GET "/tickets/$TICKET_A_ID" "" "$ACCESS_A")
+check "org A's own token DOES see its own ticket (proving the 404 above is isolation, not a bug)" "200" "$CODE"
 
 echo; echo "-- Admin login separation --"
 CODE=$(req POST /admin/auth/login "{\"email\":\"e2e-a-$RUN_ID@test.local\",\"password\":\"A-New-Passw0rd-123\"}")

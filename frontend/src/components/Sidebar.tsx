@@ -1,7 +1,7 @@
 import type { ComponentType, SVGProps } from "react";
 import { NavLink } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.js";
-import { HomeIcon, ShieldIcon, GearIcon, LogoutIcon } from "./icons.js";
+import { HomeIcon, ShieldIcon, GearIcon, LogoutIcon, TicketIcon } from "./icons.js";
 
 export interface SidebarNavItem {
   label: string;
@@ -46,7 +46,10 @@ export function Sidebar({ navItems }: SidebarProps) {
       <ul className="flex flex-col gap-1">
         {navItems.map((item) => (
           <li key={item.path}>
-            <NavLink to={item.path} end className={({ isActive }) => navLinkClass(isActive)}>
+            {/* `end` only for "/" — otherwise it would never match a nested
+                route like /tickets/:id, and "/" alone would need `end` to
+                avoid matching every route as a prefix. */}
+            <NavLink to={item.path} end={item.path === "/"} className={({ isActive }) => navLinkClass(isActive)}>
               <item.icon className="h-5 w-5 opacity-80 group-hover:opacity-100" aria-hidden="true" />
               {item.label}
             </NavLink>
@@ -81,9 +84,10 @@ export function Sidebar({ navItems }: SidebarProps) {
 }
 
 export const dashboardNavItems: SidebarNavItem[] = [
-  // Extend this list as tenant-facing pages land (tickets, etc.) — one
-  // entry per page, in the order they should appear.
-  { label: "Dashboard", path: "/", icon: HomeIcon }
+  // Extend this list as more tenant-facing pages land — one entry per
+  // page, in the order they should appear.
+  { label: "Dashboard", path: "/", icon: HomeIcon },
+  { label: "Tickets", path: "/tickets", icon: TicketIcon }
 ];
 
 export const adminNavItems: SidebarNavItem[] = [

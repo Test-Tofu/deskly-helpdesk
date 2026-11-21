@@ -4,8 +4,9 @@ Manual, repeatable pass against the **running app** (not the test suite —
 that's `npm run test:backend`). Run this after `npm run dev:db`,
 `prisma:migrate`, `prisma:seed`, and `npm run dev:backend` are all up.
 `scripts/verify-e2e.sh` automates the API-level checks below (`curl` +
-`jq`); items marked **[manual]** need a browser/Prisma Studio because
-they're about something the automated script can't assert on its own.
+`node`, no `jq` dependency); items marked **[manual]** need a
+browser/Prisma Studio because they're about something the automated
+script can't assert on its own.
 
 Maps directly to `brief/definition-of-done.md`. Check each box; if a step
 fails, log it in `docs/decisions.md` or the final write-up under "what you
@@ -32,9 +33,30 @@ checked and what you did not," rather than silently skipping it.
       `devResetLinks` in the response (no real email provider yet — see
       `docs/decisions.md`), confirm it, log in with the new password, and
       confirm the OLD password now fails. **[automated]**
-- [ ] 3. Invite flow: **not yet built this round** — see `docs/decisions.md`
-      §4 "what was cut." Revisit once the invite route lands.
-- [ ] 4–9. Tickets, AI drafts, billing: **not yet built this round.**
+- [ ] 3. Invite flow: **not yet built** — see `docs/decisions.md` §9
+      "what was cut." Revisit once the invite route lands.
+- [ ] 4. Create a ticket, add comments, and change its status.
+      **[automated]** (`backend/test/integration/tickets.test.ts`,
+      `frontend/src/pages/TicketDetailPage.test.tsx`). **[manual]** On
+      `/tickets`: click "New ticket," fill in a subject (priority and
+      assignee optional), submit, confirm the card appears in the
+      "Open" column. Click into it, change status/priority/assignee via
+      the dropdowns, add a comment, confirm it appears immediately under
+      the description without a page reload.
+- [ ] 4-isolation. **An organization can never see another
+      organization's tickets** — the specific requirement this feature
+      was built around, not a generic multitenancy afterthought.
+      **[automated]**: `scripts/verify-e2e.sh` and
+      `backend/test/integration/tickets.test.ts` ("GET /tickets —
+      isolation and filtering") both create a ticket in org A, log in as
+      org B, and confirm `GET /tickets` never lists it and
+      `GET /tickets/:id` / `POST /tickets/:id/comments` against org A's
+      ticket id both return `404` with zero comment rows created — not a
+      403 or empty list that could mean "exists but hidden." **[manual]**:
+      sign in as two different seeded demo orgs in two browser profiles
+      (or one normal + one incognito window) side by side; confirm
+      neither's board or ticket URLs work for the other.
+- [ ] 5–9. AI drafts, billing: **not yet built this round.**
 - [ ] 10. Sign up twice with the SAME email, two different organization
       names. Confirm the two organizations get different ids, and that
       logging in afterward without a slug returns `409` with both

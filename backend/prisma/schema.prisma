@@ -48,6 +48,17 @@ enum TicketStatus {
   CLOSED
 }
 
+// Jira-style priority, lowest to highest. Not in the original feature
+// list — added because the ask was explicitly "make it similar to
+// JIRA," and a ticket board without priority doesn't read as one. See
+// docs/decisions.md.
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
 model Organization {
   id        String   @id @default(uuid())
   name      String
@@ -95,6 +106,7 @@ model User {
   refreshTokens     RefreshToken[]
   comments          Comment[]
   ticketsCreated    Ticket[]   @relation("TicketCreatedBy")
+  ticketsAssigned   Ticket[]   @relation("TicketAssignedTo")
 
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
@@ -179,10 +191,20 @@ model Ticket {
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   subject        String
+  description    String       @default("")
   status         TicketStatus @default(OPEN)
+  priority       TicketPriority @default(MEDIUM)
 
   createdByUserId String
   createdBy       User        @relation("TicketCreatedBy", fields: [createdByUserId], references: [id])
+
+  // Nullable: an unassigned ticket is a normal, common state (the Jira
+  // "unassigned" column), not a data-entry omission. Deliberately set
+  // via SetNull on delete rather than cascading — removing a user (not a
+  // feature yet, but will be) should never delete the tickets they used
+  // to own, only unassign them.
+  assignedToUserId String?
+  assignedTo       User?       @relation("TicketAssignedTo", fields: [assignedToUserId], references: [id], onDelete: SetNull)
 
   comments       Comment[]
   aiUsage        AiUsageEvent[]
@@ -191,6 +213,8 @@ model Ticket {
   updatedAt      DateTime     @updatedAt
 
   @@index([organizationId])
+  @@index([organizationId, status])
+  @@index([assignedToUserId])
   @@map("tickets")
 }
 

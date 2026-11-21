@@ -1,0 +1,137 @@
+import { API_URL } from "./config.js";
+
+export type TicketStatus = "OPEN" | "PENDING" | "RESOLVED" | "CLOSED";
+export type TicketPriority = "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+
+export interface TicketUser {
+  id: string;
+  email: string;
+  role: "OWNER" | "ADMIN" | "AGENT";
+}
+
+export interface TicketSummary {
+  id: string;
+  subject: string;
+  status: TicketStatus;
+  priority: TicketPriority;
+  createdBy: TicketUser;
+  assignedTo: TicketUser | null;
+  commentCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TicketComment {
+  id: string;
+  body: string;
+  isAiDraft: boolean;
+  author: TicketUser;
+  createdAt: string;
+}
+
+export interface TicketDetail extends TicketSummary {
+  description: string;
+  comments: TicketComment[];
+}
+
+/** Thrown by every function below on a non-2xx response, carrying the status so callers can branch (e.g. 404 vs 400). */
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+async function authedFetch(path: string, accessToken: string, init?: RequestInit): Promise<unknown> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}`, ...init?.headers }
+    });
+  } catch {
+    throw new ApiError(0, "Could not reach the server. Is the backend running?");
+  }
+
+  const body = await res.json().catch(() => ({}) as Record<string, unknown>);
+  if (!res.ok) {
+    throw new ApiError(res.status, typeof body.error === "string" ? body.error : "Request failed");
+  }
+  return body;
+}
+
+export interface ListTicketsFilters {
+  status?: TicketStatus;
+  priority?: TicketPriority;
+  assigneeUserId?: string;
+  unassigned?: boolean;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export async function listTickets(
+  accessToken: string,
+  filters: ListTicketsFilters = {}
+): Promise<{ tickets: TicketSummary[]; total: number }> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined && value !== "") params.set(key, String(value));
+  }
+  const query = params.toString();
+  const body = (await authedFetch(`/tickets${query ? `?${query}` : ""}`, accessToken)) as {
+    tickets: TicketSummary[];
+    total: number;
+  };
+  return body;
+}
+
+export async function getTicket(accessToken: string, id: string): Promise<TicketDetail> {
+  const body = (await authedFetch(`/tickets/${id}`, accessToken)) as { ticket: TicketDetail };
+  return body.ticket;
+}
+
+export interface CreateTicketInput {
+  subject: string;
+  description?: string;
+  priority?: TicketPriority;
+  assigneeUserId?: string | null;
+}
+
+export async function createTicket(accessToken: string, input: CreateTicketInput): Promise<TicketSummary> {
+  const body = (await authedFetch("/tickets", accessToken, { method: "POST", body: JSON.stringify(input) })) as {
+    ticket: TicketSummary;
+  };
+  return body.ticket;
+}
+
+export interface UpdateTicketInput {
+  subject?: string;
+  description?: string;
+  status?: TicketStatus;
+  priority?: TicketPriority;
+  assigneeUserId?: string | null;
+}
+
+export async function updateTicket(accessToken: string, id: string, input: UpdateTicketInput): Promise<TicketDetail> {
+  const body = (await authedFetch(`/tickets/${id}`, accessToken, { method: "PATCH", body: JSON.stringify(input) })) as {
+    ticket: TicketDetail;
+  };
+  return body.ticket;
+}
+
+export async function listAssignableUsers(accessToken: string): Promise<TicketUser[]> {
+  const body = (await authedFetch("/tickets/assignable-users", accessToken)) as { users: TicketUser[] };
+  return body.users;
+}
+
+export async function addComment(accessToken: string, ticketId: string, text: string): Promise<TicketComment> {
+  const body = (await authedFetch(`/tickets/${ticketId}/comments`, accessToken, {
+    method: "POST",
+    body: JSON.stringify({ body: text })
+  })) as { comment: TicketComment };
+  return body.comment;
+}

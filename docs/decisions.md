@@ -192,29 +192,63 @@ new tests on its own — the existing test suite already exercises every
 page's actual behavior through the new markup and still passes unchanged,
 which is the right signal for a presentational-only pass.
 
-## 8. What was cut this round
+## 8. Tickets: Jira-shaped, scoped exactly like everything else
+
+Feature 3 ("create, list, view, update tickets, and add comments") was
+already in the schema from round one; this round built the routes and
+the UI. Two additions beyond the original brief, both because the ask
+was explicitly "make it similar to JIRA":
+
+- **`priority`** (LOW/MEDIUM/HIGH/URGENT) and **`assignedToUserId`**
+  (nullable — unassigned is a normal state, not missing data) on
+  `Ticket`. A board without priority or an owner per card doesn't read
+  as Jira-like no matter how the columns are styled.
+- **`GET /tickets/assignable-users`** — scoped narrowly to "who can this
+  ticket be assigned to," not a general `/users` listing endpoint. There
+  is no team/members page yet to justify that broader surface; this is
+  the one place today that needs any list of an org's teammates at all,
+  and it's trivial to widen later if a members page lands.
+
+No new isolation mechanism was needed: ticket routes use `forOrg()` and
+`findOwnedOrNull()` exactly like every other tenant-scoped route
+(decision #3). `Comment` still has no `organizationId` column — adding
+one checks the ticket belongs to the org first (`findOwnedOrNull`), then
+treats the now-trusted `ticketId` as the only scoping a comment needs.
+Verified against the real database, not just mocked tests: a
+cross-organization `GET /tickets/:id` and a cross-organization
+`POST /tickets/:id/comments` both return 404 with zero comment rows
+created, confirmed with live curl calls against the seeded dev database
+before any frontend code was written.
+
+No drag-and-drop on the board — status changes happen via a dropdown on
+the ticket detail page. A full drag-and-drop Kanban is real engineering
+(optimistic updates, reordering, touch support) for a visual flourish
+the feature list never asked for; the column layout is what makes it
+read as Jira-like, not the drag interaction.
+
+## 9. What was cut this round
 
 Scope for this pass: Docker Postgres, JWT auth (signup/login/refresh/logout/
 password reset), multitenancy enforcement at the data layer, platform admin
 login + a working subset of the admin panel (list orgs, view one org,
 change plan limits, suspend/re-enable, view recent errors), lockout +
 rate-limiting, structured/redacted logging, the full unit + integration
-test suite for all of the above, and (this round) the customer login page
-+ a minimal authenticated landing page wired to it, letting the same
-login page fall back to admin credentials and a minimal admin landing
-page listing organizations, and a shared sidebar/navigation shell for
-every logged-in page.
+test suite for all of the above, the customer login page + a minimal
+authenticated landing page wired to it, letting the same login page fall
+back to admin credentials and a minimal admin landing page listing
+organizations, a shared sidebar/navigation shell for every logged-in
+page, and (this round) tickets end to end — create/list/view/update,
+comments, a Jira-style board with priority and assignment, all scoped to
+the organization exactly like everything else.
 
 Cut, deliberately, for later rounds (not forgotten — tracked here per the
 brief's "what you cut, and why"):
 
 - **Invite flow** (feature 2's "owners and admins can invite people").
   `Invite` model already exists in the schema; the route and email-link UX
-  don't exist yet. Cut because it depends on tickets existing first to be
-  demo-able meaningfully, and the brief's own ordering puts auth before it.
-- **Tickets and comments** (feature 3) — next round.
-- **AI drafts** (feature 4) and **Stripe billing** (feature 5) — depend on
-  tickets existing first.
+  don't exist yet.
+- **AI drafts** (feature 4) and **Stripe billing** (feature 5) — now that
+  tickets exist, these are next.
 - **Alerting on 5xx** (feature 11's "sends one alert, not a flood") — the
   audit-log side of this is done (`recordEvent`, `/admin/errors`); the
   actual outbound alert (Sentry, see the note below) isn't wired up yet.
@@ -233,6 +267,12 @@ brief's "what you cut, and why"):
   (`backend/src/admin/routes.ts`); none have a page yet.
 - **A real settings page.** `/settings` is a placeholder (decision #6) —
   nothing exists yet for either account kind to actually configure.
+- **Drag-and-drop on the ticket board, ticket deletion, labels/tags, a
+  team-members page, and board-side pagination.** The board fetches up
+  to 100 tickets per load (decision #8) — fine at demo scale, not
+  something a growing org should rely on; `GET /tickets` already
+  supports `limit`/`offset` server-side, only the UI doesn't use them
+  yet.
 - **httpOnly-cookie token storage** (see decision #4) — the backend would
   need to set `Set-Cookie` instead of returning tokens in the JSON body.
   Worth doing before this goes to a real production audience; not worth

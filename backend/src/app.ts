@@ -5,6 +5,7 @@ import { registerSecurity } from "./plugins/security.js";
 import { registerAuthRoutes } from "./auth/routes.js";
 import { registerAdminAuthRoutes } from "./admin/authRoutes.js";
 import { registerAdminRoutes } from "./admin/routes.js";
+import { registerTicketRoutes } from "./tickets/routes.js";
 import { authenticate } from "./middleware/authenticate.js";
 import { recordEvent } from "./lib/auditLog.js";
 import { rawDb } from "./db.js";
@@ -47,8 +48,13 @@ export async function buildApp(): Promise<FastifyInstance> {
   // other route added to the root `app` instance.
   await app.register(registerAdminRoutes);
 
-  // Example of a tenant-scoped route wiring, proving the authenticate()
-  // middleware end to end ahead of the ticket feature itself landing.
+  // Same encapsulation reasoning as registerAdminRoutes above: the
+  // authenticate preHandler registerTicketRoutes adds must stay scoped
+  // to /tickets/*, never leak onto every other route on `app`.
+  await app.register(registerTicketRoutes);
+
+  // Tenant-scoped route wiring, proving the authenticate() middleware end
+  // to end independent of the ticket routes above.
   app.get("/me", { preHandler: authenticate }, async (req, reply) => {
     const user = await rawDb.user.findUnique({
       where: { id: req.tenantUser!.id },
