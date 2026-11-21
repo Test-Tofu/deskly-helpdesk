@@ -74,10 +74,11 @@ export async function registerTicketRoutes(app: FastifyInstance): Promise<void> 
       return reply.code(400).send({ error: "Invalid query", details: parsed.error.flatten().fieldErrors });
     }
     const { organizationId } = req.tenantUser!;
-    const { status, priority, assigneeUserId, unassigned, search, limit, offset } = parsed.data;
+    const { status, priority, assigneeUserId, unassigned, search, from, to, limit, offset } = parsed.data;
     const db = forOrg(organizationId);
 
     const where = {
+      ...(from || to ? { createdAt: { ...(from ? { gte: from } : {}), ...(to ? { lt: to } : {}) } } : {}),
       ...(status ? { status } : {}),
       ...(priority ? { priority } : {}),
       ...(unassigned ? { assignedToUserId: null } : assigneeUserId ? { assignedToUserId: assigneeUserId } : {}),

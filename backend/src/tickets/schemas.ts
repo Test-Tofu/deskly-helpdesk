@@ -29,6 +29,9 @@ export const listTicketsQuerySchema = z.object({
   // assigneeUserId with a magic string.
   unassigned: z.coerce.boolean().optional(),
   search: z.string().trim().max(200).optional(),
+  // Created-at window, [from, to). The board's 2-week timeline sends both.
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
   limit: z.coerce.number().int().positive().max(100).default(50),
   offset: z.coerce.number().int().nonnegative().default(0)
 });

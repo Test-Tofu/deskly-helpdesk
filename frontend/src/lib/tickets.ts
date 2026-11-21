@@ -69,6 +69,9 @@ export interface ListTicketsFilters {
   assigneeUserId?: string;
   unassigned?: boolean;
   search?: string;
+  /** ISO timestamps; created-at window [from, to). */
+  from?: string;
+  to?: string;
   limit?: number;
   offset?: number;
 }

@@ -23,15 +23,38 @@ export function TicketsBoardPage() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  // Timeline: a 14-day window [windowStart, windowStart + 14d). Defaults to
+  // the most recent two weeks. Searching ignores it (search spans all time).
+  const [windowStart, setWindowStart] = useState(() => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - 13);
+    return d;
+  });
 
   const accessToken = loadSession()?.accessToken ?? "";
 
+  const windowEnd = useMemo(() => {
+    const d = new Date(windowStart);
+    d.setDate(d.getDate() + 14);
+    return d;
+  }, [windowStart]);
+
+  function shiftWindow(days: number) {
+    setWindowStart((prev) => {
+      const d = new Date(prev);
+      d.setDate(d.getDate() + days);
+      return d;
+    });
+  }
+
   const load = useCallback(() => {
     setError(null);
-    listTickets(accessToken, { limit: 100, search: search || undefined })
+    const timeline = search ? {} : { from: windowStart.toISOString(), to: windowEnd.toISOString() };
+    listTickets(accessToken, { limit: 100, search: search || undefined, ...timeline })
       .then((result) => setTickets(result.tickets))
       .catch((err) => setError(err instanceof Error ? err.message : "Could not load tickets."));
-  }, [accessToken, search]);
+  }, [accessToken, search, windowStart, windowEnd]);
 
   useEffect(() => {
     load();
@@ -53,13 +76,41 @@ export function TicketsBoardPage() {
         actions={<Button onClick={() => setIsCreateOpen(true)}>New ticket</Button>}
       />
 
-      <input
-        type="search"
-        placeholder="Search tickets…"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        className="mb-4 w-full max-w-sm rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-deskly-500 focus:ring-2 focus:ring-deskly-500/40"
-      />
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <input
+          type="search"
+          placeholder="Search all tickets…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="w-full max-w-sm rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-deskly-500 focus:ring-2 focus:ring-deskly-500/40"
+        />
+        <div className={`flex items-center gap-2 ${search ? "opacity-40" : ""}`}>
+          <Button variant="secondary" onClick={() => shiftWindow(-14)} disabled={!!search} aria-label="Previous 2 weeks">
+            &larr;
+          </Button>
+          <label className="flex items-center gap-2 text-sm text-slate-600">
+            From
+            <input
+              type="date"
+              disabled={!!search}
+              value={windowStart.toLocaleDateString("en-CA")}
+              onChange={(e) => {
+                if (!e.target.value) return;
+                const d = new Date(`${e.target.value}T00:00:00`);
+                if (!Number.isNaN(d.getTime())) setWindowStart(d);
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm outline-none focus:border-deskly-500"
+            />
+          </label>
+          <span className="text-sm text-slate-500">
+            to {new Date(windowEnd.getTime() - 1).toLocaleDateString("en-CA")}
+          </span>
+          <Button variant="secondary" onClick={() => shiftWindow(14)} disabled={!!search} aria-label="Next 2 weeks">
+            &rarr;
+          </Button>
+        </div>
+        {search ? <span className="text-xs text-slate-500">Searching across all dates</span> : null}
+      </div>
 
       {error ? <Alert variant="error">{error}</Alert> : null}
 

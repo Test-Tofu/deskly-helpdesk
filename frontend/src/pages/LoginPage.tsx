@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { login, adminLogin, type OrganizationChoice } from "../lib/api.js";
 import { useAuth } from "../context/AuthContext.js";
 import { TextField } from "../components/TextField.js";
@@ -199,6 +199,9 @@ export function LoginPage() {
               <Button type="submit" isLoading={isSubmitting} className="mt-2 w-full">
                 Sign in
               </Button>
+              <Link to="/forgot-password" className="text-center text-sm text-deskly-600 hover:text-deskly-700">
+                Forgot your password?
+              </Link>
             </form>
           )}
         </div>

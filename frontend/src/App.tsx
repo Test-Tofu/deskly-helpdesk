@@ -11,6 +11,11 @@ import { TicketDetailPage } from "./pages/TicketDetailPage.js";
 import { TeamPage } from "./pages/TeamPage.js";
 import { BillingPage } from "./pages/BillingPage.js";
 import { AcceptInvitePage } from "./pages/AcceptInvitePage.js";
+import { AdminUsersPage } from "./pages/AdminUsersPage.js";
+import { AdminErrorsPage } from "./pages/AdminErrorsPage.js";
+import { AdminAiSettingsPage } from "./pages/AdminAiSettingsPage.js";
+import { ForgotPasswordPage } from "./pages/ForgotPasswordPage.js";
+import { ResetPasswordPage } from "./pages/ResetPasswordPage.js";
 
 export default function App() {
   return (
@@ -19,6 +24,11 @@ export default function App() {
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/accept-invite" element={<AcceptInvitePage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/admin/users" element={<RequireAuth kind="admin"><AdminUsersPage /></RequireAuth>} />
+          <Route path="/admin/errors" element={<RequireAuth kind="admin"><AdminErrorsPage /></RequireAuth>} />
+          <Route path="/admin/ai-settings" element={<RequireAuth kind="admin"><AdminAiSettingsPage /></RequireAuth>} />
           <Route
             path="/"
             element={
