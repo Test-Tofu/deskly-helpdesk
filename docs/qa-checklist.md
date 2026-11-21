@@ -49,6 +49,12 @@ checked and what you did not," rather than silently skipping it.
       (`admin@deskly.dev` / see `prisma/seed.ts` output). Confirm a
       *customer's* email+password gets `401` on this route, and the
       admin's credentials get `401` on `/auth/login`. **[automated]**
+- [ ] 12-ui. **[manual]** In the browser, type the seeded admin's email
+      and password into the SAME `/login` form a customer uses. Confirm
+      you land on `/admin` (not `/`) and see the organizations table.
+      Then confirm a customer's credentials on that same form still land
+      on `/`, never `/admin` — the fallback only ever upgrades a *failed*
+      tenant attempt, it never runs for one that already succeeded.
 - [ ] 13. `GET /admin/organizations` lists every org with plan, seats
       used, AI drafts used this month, and subscription status.
       **[automated]**

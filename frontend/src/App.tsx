@@ -3,6 +3,7 @@ import { AuthProvider } from "./context/AuthContext.js";
 import { RequireAuth } from "./components/RequireAuth.js";
 import { LoginPage } from "./pages/LoginPage.js";
 import { DashboardPage } from "./pages/DashboardPage.js";
+import { AdminDashboardPage } from "./pages/AdminDashboardPage.js";
 
 export default function App() {
   return (
@@ -13,8 +14,16 @@ export default function App() {
           <Route
             path="/"
             element={
-              <RequireAuth>
+              <RequireAuth kind="tenant">
                 <DashboardPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/admin"
+            element={
+              <RequireAuth kind="admin">
+                <AdminDashboardPage />
               </RequireAuth>
             }
           />

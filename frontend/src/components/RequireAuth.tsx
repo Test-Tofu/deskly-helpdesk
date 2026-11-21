@@ -1,9 +1,16 @@
 import type { ReactElement } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.js";
+import type { AccountKind } from "../lib/tokens.js";
 
-export function RequireAuth({ children }: { children: ReactElement }) {
-  const { user, isLoadingInitialSession } = useAuth();
+/**
+ * `kind` picks which of the two separate sessions this route needs — a
+ * tenant session on an admin-only route (or vice versa) redirects to
+ * /login exactly like having no session at all, since "logged in as the
+ * wrong kind of account" isn't partial access, it's no access.
+ */
+export function RequireAuth({ kind, children }: { kind: AccountKind; children: ReactElement }) {
+  const { accountKind, isLoadingInitialSession } = useAuth();
 
   if (isLoadingInitialSession) {
     return (
@@ -16,7 +23,7 @@ export function RequireAuth({ children }: { children: ReactElement }) {
     );
   }
 
-  if (!user) {
+  if (accountKind !== kind) {
     return <Navigate to="/login" replace />;
   }
 

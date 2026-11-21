@@ -117,7 +117,39 @@ one more piece of information. Treating it as an error and asking the
 user to retype their password would be a worse experience for a case the
 backend already handles gracefully.
 
-## 5. What was cut this round
+## 5. One login page, two backend auth systems behind it
+
+`/login` tries the tenant credential check first (`POST /auth/login`). If
+and only if that comes back "wrong credentials" — not locked, not
+suspended, not an ambiguous-organization match, each of which already
+proves the email belongs to a real tenant account — it quietly tries the
+platform-admin check too (`POST /admin/auth/login`). Whichever succeeds
+decides where the user lands (`/` vs `/admin`), via a `kind: "tenant" |
+"admin"` tag stored alongside the tokens (`frontend/src/lib/tokens.ts`).
+
+This was a direct instruction ("allow an admin to login with the same
+login page"), and the constraint it had to respect is decision #1: the
+backend's tenant/admin separation stays completely intact — two
+different endpoints, two different token families, no shared table or
+role. Only the frontend gained a sequential try-both step. Considered
+merging the two into one backend endpoint that checks both tables —
+rejected outright, it's exactly the collapse decision #1 exists to
+prevent, for a convenience that a frontend-only fallback gets for free.
+
+One accepted leak: if the admin check specifically returns "locked out,"
+the UI shows that (so the actual admin knows why they're locked out)
+rather than the generic message — which does reveal that email belongs
+to an admin account. Accepted because there are only ever a handful of
+admin accounts and the alternative (hiding lockout state from the one
+person who needs to see it) is a worse trade for a low-value signal.
+
+Gap: there's no `GET /admin/me`, so restoring an admin session on page
+reload (`pingAdminSession()` reusing `GET /admin/organizations` just to
+check the token still verifies) can't recover the admin's email —
+`AdminDashboardPage` shows a blank "Signed in as platform admin" until a
+real login happens in that browser session. Listed under "what was cut."
+
+## 6. What was cut this round
 
 Scope for this pass: Docker Postgres, JWT auth (signup/login/refresh/logout/
 password reset), multitenancy enforcement at the data layer, platform admin
@@ -125,7 +157,9 @@ login + a working subset of the admin panel (list orgs, view one org,
 change plan limits, suspend/re-enable, view recent errors), lockout +
 rate-limiting, structured/redacted logging, the full unit + integration
 test suite for all of the above, and (this round) the customer login page
-+ a minimal authenticated landing page wired to it.
++ a minimal authenticated landing page wired to it, plus letting the same
+login page fall back to admin credentials and a minimal admin landing
+page listing organizations.
 
 Cut, deliberately, for later rounds (not forgotten — tracked here per the
 brief's "what you cut, and why"):
@@ -142,10 +176,17 @@ brief's "what you cut, and why"):
   actual outbound alert (Sentry, see the note below) isn't wired up yet.
 - **CI's deploy job** is a placeholder (`.github/workflows/ci.yml`) — real
   once Vercel + droplet hosting exist to deploy to.
-- **Signup page, platform-admin login page.** Only the customer login page
-  was asked for this round. Signup and the admin panel UI both call
-  routes that already exist and are already tested; they're just not
-  wired up to a page yet.
+- **Signup page.** Only the customer login page (and, since this round,
+  the admin login fallback on it) was asked for. The signup route exists
+  and is tested; it's just not wired up to a page yet.
+- **`GET /admin/me`.** The admin dashboard's "signed in as ___" can't show
+  the admin's email after a page reload because there's no endpoint to
+  fetch it from — only right after a fresh login, when the login
+  response itself carries it. See decision #5.
+- **The rest of the admin panel** (change plan limits, suspend/re-enable,
+  recent errors). The admin landing page only lists organizations — the
+  backend routes for the others already exist and are tested
+  (`backend/src/admin/routes.ts`); none have a page yet.
 - **httpOnly-cookie token storage** (see decision #4) — the backend would
   need to set `Set-Cookie` instead of returning tokens in the JSON body.
   Worth doing before this goes to a real production audience; not worth

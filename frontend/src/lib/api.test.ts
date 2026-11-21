@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { login, getMe, logout } from "./api.js";
+import { login, getMe, logoutTenant, adminLogin, pingAdminSession, logoutAdmin } from "./api.js";
 
 function mockFetchOnce(status: number, body: unknown) {
   vi.stubGlobal(
@@ -109,13 +109,92 @@ describe("getMe()", () => {
   });
 });
 
-describe("logout()", () => {
+describe("logoutTenant()", () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
   });
 
   it("never throws even if the network request fails", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("down")));
-    await expect(logout("refresh-token")).resolves.toBeUndefined();
+    await expect(logoutTenant("refresh-token")).resolves.toBeUndefined();
+  });
+});
+
+describe("adminLogin()", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("maps a 200 to status 'ok' with the response data", async () => {
+    const data = { accessToken: "a", refreshToken: "b", admin: { id: "admin-1", email: "admin@deskly.dev" } };
+    mockFetchOnce(200, data);
+    const result = await adminLogin({ email: "admin@deskly.dev", password: "pw" });
+    expect(result).toEqual({ status: "ok", data });
+  });
+
+  it("maps a 401 to 'invalid_credentials'", async () => {
+    mockFetchOnce(401, { error: "Incorrect email or password" });
+    const result = await adminLogin({ email: "admin@deskly.dev", password: "wrong" });
+    expect(result).toEqual({ status: "invalid_credentials", message: "Incorrect email or password" });
+  });
+
+  it("maps a 429 to 'locked_out' with retryAfterSeconds", async () => {
+    mockFetchOnce(429, { error: "Too many failed attempts. Try again later.", retryAfterSeconds: 300 });
+    const result = await adminLogin({ email: "admin@deskly.dev", password: "pw" });
+    expect(result).toEqual({
+      status: "locked_out",
+      message: "Too many failed attempts. Try again later.",
+      retryAfterSeconds: 300
+    });
+  });
+
+  it("hits /admin/auth/login, not /auth/login", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ status: 200, json: () => Promise.resolve({}) } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+    await adminLogin({ email: "admin@deskly.dev", password: "pw" });
+    const [url] = fetchMock.mock.calls[0] as [string];
+    expect(url).toContain("/admin/auth/login");
+  });
+
+  it("maps a thrown fetch to 'network_error' without throwing", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("down")));
+    const result = await adminLogin({ email: "admin@deskly.dev", password: "pw" });
+    expect(result.status).toBe("network_error");
+  });
+});
+
+describe("pingAdminSession()", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("returns ok on 200", async () => {
+    mockFetchOnce(200, { organizations: [] });
+    expect(await pingAdminSession("token")).toEqual({ status: "ok" });
+  });
+
+  it("returns unauthorized on a non-200", async () => {
+    mockFetchOnce(401, { error: "Invalid or expired token" });
+    expect(await pingAdminSession("expired")).toEqual({ status: "unauthorized" });
+  });
+
+  it("hits /admin/organizations with a Bearer header", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ status: 200, json: () => Promise.resolve({}) } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+    await pingAdminSession("my-token");
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain("/admin/organizations");
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer my-token");
+  });
+});
+
+describe("logoutAdmin()", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("never throws even if the network request fails", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("down")));
+    await expect(logoutAdmin("refresh-token")).resolves.toBeUndefined();
   });
 });
