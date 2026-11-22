@@ -45,6 +45,13 @@ export function parseGeminiResponse(body: unknown): GenerateResult {
   };
 }
 
+/** Google's own "high demand" answers: transient, worth a quick retry. 429 is NOT here: a free-tier rate limit will not clear in two seconds. */
+export const RETRYABLE_STATUSES = new Set([500, 502, 503, 504]);
+export const MAX_ATTEMPTS = 3;
+export const RETRY_BASE_DELAY_MS = 800;
+
+const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /**
  * Google Gemini via the plain REST API (no SDK, one fetch). The key goes in
  * the x-goog-api-key header, never the URL, so it can't end up in a proxy or
@@ -52,31 +59,43 @@ export function parseGeminiResponse(body: unknown): GenerateResult {
  */
 export function createGeminiProvider(
   apiKey: string | undefined = env.GEMINI_API_KEY,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  sleep: (ms: number) => Promise<void> = realSleep
 ): AiProvider {
+  async function requestOnce(prompt: DraftPrompt, model: string, key: string): Promise<Response> {
+    try {
+      return await fetchImpl(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-goog-api-key": key },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: prompt.system }] },
+            contents: [{ role: "user", parts: [{ text: prompt.user }] }],
+            generationConfig: { temperature: 0.4, maxOutputTokens: 400 }
+          }),
+          signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS)
+        }
+      );
+    } catch (err) {
+      // A timeout or network error is NOT retried: it already cost up to 20s.
+      throw new AiProviderError(`Gemini request failed: ${err instanceof Error ? err.name : "unknown"}`);
+    }
+  }
+
   return {
     name: "gemini",
     isConfigured: () => Boolean(apiKey),
     async generate(prompt, model) {
       if (!apiKey) throw new AiNotConfiguredError("GEMINI_API_KEY is not set");
-      let response: Response;
-      try {
-        response = await fetchImpl(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-          {
-            method: "POST",
-            headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: prompt.system }] },
-              contents: [{ role: "user", parts: [{ text: prompt.user }] }],
-              generationConfig: { temperature: 0.4, maxOutputTokens: 400 }
-            }),
-            signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS)
-          }
-        );
-      } catch (err) {
-        throw new AiProviderError(`Gemini request failed: ${err instanceof Error ? err.name : "unknown"}`);
+
+      // Retry only Google's transient 5xx, a couple of times, with a short growing pause.
+      let response = await requestOnce(prompt, model, apiKey);
+      for (let attempt = 1; attempt < MAX_ATTEMPTS && RETRYABLE_STATUSES.has(response.status); attempt++) {
+        await sleep(RETRY_BASE_DELAY_MS * attempt);
+        response = await requestOnce(prompt, model, apiKey);
       }
+
       if (!response.ok) {
         // Status only: the body can echo the prompt, which holds customer text.
         throw new AiProviderError(`Gemini returned HTTP ${response.status}`);

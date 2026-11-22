@@ -12,7 +12,9 @@ import {
   createGeminiProvider,
   getProvider,
   AiNotConfiguredError,
-  AiProviderError
+  AiProviderError,
+  MAX_ATTEMPTS,
+  RETRY_BASE_DELAY_MS
 } from "../../src/ai/provider.js";
 import { countedDraftsWhere, IN_FLIGHT_WINDOW_MS } from "../../src/ai/usage.js";
 import { draftParamsSchema } from "../../src/ai/schemas.js";
@@ -119,6 +121,50 @@ describe("createGeminiProvider", () => {
     const fetchMock = vi.fn().mockRejectedValue(new DOMException("timeout", "TimeoutError"));
     const p = createGeminiProvider("k", fetchMock as unknown as typeof fetch);
     await expect(p.generate(prompt, "m")).rejects.toBeInstanceOf(AiProviderError);
+  });
+});
+
+describe("createGeminiProvider retries", () => {
+  const prompt = { system: "sys", user: "usr" };
+  const ok = { ok: true, status: 200, json: () => Promise.resolve({ candidates: [{ content: { parts: [{ text: "fine" }] } }] }) };
+  const status = (code: number) => ({ ok: false, status: code, json: () => Promise.resolve({}) });
+
+  it("retries Google's transient 503 and succeeds, pausing with a growing delay", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(status(503)).mockResolvedValueOnce(status(503)).mockResolvedValueOnce(ok);
+    const sleep = vi.fn().mockResolvedValue(undefined);
+    const p = createGeminiProvider("k", fetchMock as unknown as typeof fetch, sleep);
+
+    const result = await p.generate(prompt, "m");
+
+    expect(result.text).toBe("fine");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(sleep.mock.calls.map((c) => c[0])).toEqual([RETRY_BASE_DELAY_MS, RETRY_BASE_DELAY_MS * 2]);
+  });
+
+  it("gives up after MAX_ATTEMPTS and reports the status", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(status(503));
+    const p = createGeminiProvider("k", fetchMock as unknown as typeof fetch, vi.fn().mockResolvedValue(undefined));
+
+    await expect(p.generate(prompt, "m")).rejects.toThrow(/HTTP 503/);
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_ATTEMPTS);
+  });
+
+  it.each([400, 401, 403, 404, 429])("does NOT retry HTTP %i", async (code) => {
+    const fetchMock = vi.fn().mockResolvedValue(status(code));
+    const sleep = vi.fn();
+    const p = createGeminiProvider("k", fetchMock as unknown as typeof fetch, sleep);
+
+    await expect(p.generate(prompt, "m")).rejects.toBeInstanceOf(AiProviderError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it("does NOT retry a timeout or network error (it already cost up to 20s)", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new DOMException("timeout", "TimeoutError"));
+    const p = createGeminiProvider("k", fetchMock as unknown as typeof fetch, vi.fn());
+
+    await expect(p.generate(prompt, "m")).rejects.toBeInstanceOf(AiProviderError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

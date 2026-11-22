@@ -41,6 +41,36 @@ describe("fetchWithAuth()", () => {
     expect(bearer(calls[0]!.init)).toBe("Bearer fresh");
   });
 
+  // Regression: Fastify 400s ("Body cannot be empty when content-type is
+  // application/json") on a body-less request that declares JSON. That broke
+  // AI drafts, revoking an invite and checkout from the browser.
+  it("sends NO Content-Type on a request without a body (POST draft, DELETE invite)", async () => {
+    const { calls } = installFetch({ "/draft": () => json(200, {}), "/invites/i1": () => json(204, {}) });
+
+    await fetchWithAuth("/tickets/t1/draft", { method: "POST" }, "tok");
+    await fetchWithAuth("/invites/i1", { method: "DELETE" }, "tok");
+
+    for (const call of calls) {
+      expect(Object.keys(call.init.headers as Record<string, string>).map((k) => k.toLowerCase())).not.toContain("content-type");
+    }
+  });
+
+  it("sends Content-Type: application/json when there is a body, including on the post-refresh retry", async () => {
+    saveSession({ accessToken: "old", refreshToken: "r1", kind: "tenant" });
+    const { calls } = installFetch({
+      "/tickets": (_u, init) => (bearer(init) === "Bearer new" ? json(201, {}) : json(401, {})),
+      "/auth/refresh": () => json(200, { accessToken: "new", refreshToken: "r2" })
+    });
+
+    await fetchWithAuth("/tickets", { method: "POST", body: JSON.stringify({ subject: "x" }) }, "old");
+
+    const ticketCalls = calls.filter((c) => c.url.endsWith("/tickets"));
+    expect(ticketCalls).toHaveLength(2);
+    for (const call of ticketCalls) {
+      expect((call.init.headers as Record<string, string>)["Content-Type"]).toBe("application/json");
+    }
+  });
+
   it("falls back to the token it was given when nothing is stored", async () => {
     const { calls } = installFetch({ "/tickets": () => json(200, {}) });
     await fetchWithAuth("/tickets", undefined, "given");
