@@ -45,7 +45,7 @@ export class ApiError extends Error {
   }
 }
 
-async function authedFetch(path: string, accessToken: string, init?: RequestInit): Promise<unknown> {
+export async function authedFetch(path: string, accessToken: string, init?: RequestInit): Promise<unknown> {
   let res: Response;
   try {
     res = await fetch(`${API_URL}${path}`, {
@@ -137,4 +137,16 @@ export async function addComment(accessToken: string, ticketId: string, text: st
     body: JSON.stringify({ body: text })
   })) as { comment: TicketComment };
   return body.comment;
+}
+
+export interface DraftResult {
+  draft: string;
+  /** Drafts this organization has used this month, including this one. */
+  used: number;
+  limit: number;
+}
+
+/** Asks the backend for a suggested reply. Returns text only; nothing is posted until the agent submits it as a comment. */
+export async function generateDraft(accessToken: string, ticketId: string): Promise<DraftResult> {
+  return (await authedFetch(`/tickets/${ticketId}/draft`, accessToken, { method: "POST" })) as DraftResult;
 }

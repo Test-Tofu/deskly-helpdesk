@@ -3,7 +3,8 @@ import { rawDb } from "../db.js";
 import { hashPassword, verifyPassword, hashOpaqueToken } from "../auth/password.js";
 import { signAdminAccessToken, signAdminRefreshToken, verifyAdminRefreshToken } from "../auth/jwt.js";
 import { isLockedOut, recordFailedAttempt, clearLockout, remainingLockoutSeconds } from "../auth/lockout.js";
-import { adminLoginSchema, refreshSchema } from "../auth/schemas.js";
+import { adminLoginSchema, refreshSchema, changePasswordSchema } from "../auth/schemas.js";
+import { authenticateAdmin } from "../middleware/authenticateAdmin.js";
 import { recordEvent } from "../lib/auditLog.js";
 import { authRouteRateLimit } from "../lib/rateLimit.js";
 import crypto from "node:crypto";
@@ -99,6 +100,50 @@ export async function registerAdminAuthRoutes(app: FastifyInstance): Promise<voi
 
     return reply.send({ accessToken: signAdminAccessToken(adminId), refreshToken: newRefreshToken });
   });
+
+  // Settings page: the platform admin changes their own password. Same rules
+  // as the tenant version in auth/routes.ts (current password re-checked,
+  // shared lockout counter, 400 not 401 on a wrong one, all sessions revoked).
+  app.post(
+    "/admin/auth/change-password",
+    { preHandler: authenticateAdmin, config: authRouteRateLimit(10).config },
+    async (req, reply) => {
+      const parsed = changePasswordSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid input", details: parsed.error.flatten().fieldErrors });
+      }
+      const admin = await rawDb.platformAdmin.findUnique({ where: { id: req.platformAdmin!.id } });
+      if (!admin) {
+        return reply.code(401).send({ error: "Invalid or expired token" });
+      }
+
+      if (isLockedOut(admin)) {
+        return reply
+          .code(429)
+          .send({ error: "Too many failed attempts. Try again later.", retryAfterSeconds: remainingLockoutSeconds(admin) });
+      }
+
+      if (!(await verifyPassword(admin.passwordHash, parsed.data.currentPassword))) {
+        const next = recordFailedAttempt(admin);
+        await rawDb.platformAdmin.update({
+          where: { id: admin.id },
+          data: { failedLoginCount: next.failedLoginCount, lockedUntil: next.lockedUntil }
+        });
+        if (next.lockedUntil) {
+          await recordEvent({ level: "warn", message: "Platform admin account locked after repeated failed password changes" });
+        }
+        return reply.code(400).send({ error: "Current password is incorrect" });
+      }
+
+      const passwordHash = await hashPassword(parsed.data.newPassword);
+      await rawDb.$transaction([
+        rawDb.platformAdmin.update({ where: { id: admin.id }, data: { passwordHash, ...clearLockout() } }),
+        rawDb.adminRefreshToken.updateMany({ where: { adminId: admin.id, revokedAt: null }, data: { revokedAt: new Date() } })
+      ]);
+      await recordEvent({ level: "info", message: "Platform admin password changed" });
+      return reply.send({ message: "Password updated. Please sign in again." });
+    }
+  );
 
   app.post("/admin/auth/logout", async (req, reply) => {
     const parsed = refreshSchema.safeParse(req.body);

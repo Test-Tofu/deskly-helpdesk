@@ -509,3 +509,54 @@ brief's "what you cut, and why"):
   paths → `/index.html`) or a direct link to `/login` 404s in production.
   Not done yet because hosting itself isn't wired up — flagged here so
   it isn't forgotten when it is.
+
+## 13. AI drafts, Settings, signup page, and the deploy path
+
+Updates to decision #12: the Settings page, the Vercel SPA rewrite, and the
+signup page are no longer cut. Also records the earlier removal of the
+org-scoped ADMIN role from decision #9 (an owner invites AGENTS only; only
+the platform admin grants OWNER, see #11).
+
+**AI drafts (`backend/src/ai/`).**
+- Provider: Google Gemini (`gemini-2.5-flash`) over plain REST, free tier. It
+  is the only option that costs nothing and needs no card. The provider and
+  model are read from the `PlatformSetting` row the admin AI settings page
+  edits, so swapping to a paid model is a settings change plus one new class
+  implementing `AiProvider`. Ruled out: local Claude Code (works only on the
+  developer's machine, the app runs on a droplet); a hosted paid API as the
+  default (the brief says free or very cheap).
+- Free-tier trade-off: Google may use free-tier prompts for training and
+  applies rate limits. Fine for demo tickets, not for real customer data.
+  Move to the paid tier before onboarding real customers.
+- Quota is enforced by reserving a usage row under the same per-organization
+  advisory lock seat checks use, then calling the model outside the lock.
+  A failed call deletes its reservation, so an outage never burns quota. A
+  reservation left by a crashed process stops counting after 60 seconds
+  (`ai/usage.ts`, one predicate shared by the draft route, the billing page
+  and the admin usage view).
+- Ticket text is untrusted: instructions live in the system prompt, the
+  ticket is fenced in `<ticket>` tags (a typed closing tag is neutralized),
+  and the output is only ever editable text for a human, never posted.
+- The key goes in the header (`x-goog-api-key`), never the URL. Provider
+  error bodies are not logged: they can echo the prompt.
+
+**Settings.** Both account kinds can change their password
+(`POST /auth/change-password`, `POST /admin/auth/change-password`). The
+current password is re-checked, the shared lockout counter applies (rule 7),
+a wrong one is 400 not 401 (the frontend treats 401 as session expiry), and
+every session is revoked, so the client signs out. Tenant accounts also get
+"Contact Deskly" (`SupportMessage`); the admin reads and resolves them on a
+Messages page and replies by email. `fromEmail` comes from the account, never
+the request body.
+
+**Signup page** at `/signup`, linked from the login page. The backend route
+already existed.
+
+**Deploy.** `frontend/vercel.json` has the SPA rewrite and disables Vercel's
+own `main` auto-deploy so production ships only through CI after checks
+pass. CI deploys the backend over SSH (`scripts/deploy-backend.sh`) and then
+the frontend through the Vercel CLI; both skip until their secrets exist.
+Setup: `docs/deploy.md`.
+
+**Still open:** Sentry (or equivalent) 5xx alerting, real email delivery,
+httpOnly-cookie tokens.

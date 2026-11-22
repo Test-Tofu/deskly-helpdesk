@@ -22,7 +22,8 @@ vi.mock("../lib/admin.js", async () => {
     changeUserRole: vi.fn(),
     updateOrganizationLimits: vi.fn(),
     setOrganizationSuspension: vi.fn(),
-    createOrganizationInvite: vi.fn()
+    createOrganizationInvite: vi.fn(),
+    setOrganizationPlan: vi.fn()
   };
 });
 
@@ -47,6 +48,9 @@ const sampleOrg: admin.AdminOrganizationDetail = {
   suspended: false,
   seatLimit: 3,
   aiDraftLimit: 50,
+  aiDraftsUsedThisMonth: 7,
+  stripeCustomerId: null,
+  stripeSubscriptionId: null,
   users: [
     { id: "u1", email: "owner@a.test", role: "OWNER", createdAt: "2026-01-01T00:00:00.000Z", lockedUntil: null },
     { id: "u2", email: "agent@a.test", role: "AGENT", createdAt: "2026-01-01T00:00:00.000Z", lockedUntil: null }
@@ -64,6 +68,19 @@ describe("<AdminOrgDetailPage />", () => {
     vi.mocked(admin.updateOrganizationLimits).mockReset();
     vi.mocked(admin.setOrganizationSuspension).mockReset();
     vi.mocked(admin.createOrganizationInvite).mockReset();
+    vi.mocked(admin.setOrganizationPlan).mockReset();
+  });
+
+  it("shows AI usage against the limit and sets the plan via setOrganizationPlan", async () => {
+    vi.mocked(admin.getOrganization).mockResolvedValue({ organization: sampleOrg, recentActivity: [] });
+    vi.mocked(admin.setOrganizationPlan).mockResolvedValue({ ...sampleOrg, plan: "PRO" });
+    renderDetail();
+
+    expect(await screen.findByText("7 / 50")).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /set pro/i }));
+
+    await waitFor(() => expect(admin.setOrganizationPlan).toHaveBeenCalledWith("a", "o1", "PRO"));
   });
 
   it("shows the organization's name, plan, and every user with its role", async () => {
@@ -77,14 +94,14 @@ describe("<AdminOrgDetailPage />", () => {
 
   it("changing a user's role calls changeUserRole and refreshes", async () => {
     vi.mocked(admin.getOrganization).mockResolvedValue({ organization: sampleOrg, recentActivity: [] });
-    vi.mocked(admin.changeUserRole).mockResolvedValue({ id: "u2", email: "agent@a.test", role: "ADMIN", createdAt: "2026-01-01T00:00:00.000Z", lockedUntil: null });
+    vi.mocked(admin.changeUserRole).mockResolvedValue({ id: "u2", email: "agent@a.test", role: "OWNER", createdAt: "2026-01-01T00:00:00.000Z", lockedUntil: null });
     renderDetail();
     await screen.findByText("Acme");
 
     const user = userEvent.setup();
-    await user.selectOptions(screen.getByLabelText("Role for agent@a.test"), "ADMIN");
+    await user.selectOptions(screen.getByLabelText("Role for agent@a.test"), "OWNER");
 
-    await waitFor(() => expect(admin.changeUserRole).toHaveBeenCalledWith("a", "o1", "u2", "ADMIN"));
+    await waitFor(() => expect(admin.changeUserRole).toHaveBeenCalledWith("a", "o1", "u2", "OWNER"));
   });
 
   it("opens the Create user modal and offers Owner as a role choice (unlike the tenant invite form)", async () => {

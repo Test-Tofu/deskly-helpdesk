@@ -213,3 +213,28 @@ export async function updateAiSettings(accessToken: string, changes: Partial<AiS
   })) as { settings: AiSettings };
   return body.settings;
 }
+
+export interface AdminSupportMessage {
+  id: string;
+  fromEmail: string;
+  subject: string;
+  body: string;
+  createdAt: string;
+  resolvedAt: string | null;
+  organization: { id: string; name: string };
+}
+
+export type SupportStatusFilter = "open" | "resolved";
+
+export async function listSupportMessages(accessToken: string, status: SupportStatusFilter): Promise<AdminSupportMessage[]> {
+  const body = (await authedFetch(`/admin/support-messages?status=${status}`, accessToken)) as { messages: AdminSupportMessage[] };
+  return body.messages;
+}
+
+export async function setSupportMessageResolved(accessToken: string, id: string, resolved: boolean): Promise<AdminSupportMessage> {
+  const body = (await authedFetch(`/admin/support-messages/${id}`, accessToken, {
+    method: "PATCH",
+    body: JSON.stringify({ resolved })
+  })) as { message: AdminSupportMessage };
+  return body.message;
+}

@@ -28,7 +28,7 @@ function renderBilling(initialPath = "/billing") {
   );
 }
 
-function mockMe(role: "OWNER" | "ADMIN" | "AGENT") {
+function mockMe(role: "OWNER" | "AGENT") {
   vi.mocked(api.getMe).mockResolvedValue({
     status: "ok",
     data: { user: { id: "u1", email: "me@a.test", role, organizationId: "o1" } }

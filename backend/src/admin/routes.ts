@@ -3,10 +3,12 @@ import { z } from "zod";
 import { rawDb } from "../db.js";
 import { authenticateAdmin } from "../middleware/authenticateAdmin.js";
 import { recordEvent } from "../lib/auditLog.js";
-import { startOfCurrentMonth } from "../lib/time.js";
+import { countedDraftsWhere } from "../ai/usage.js";
 import { createInvite, withOrgLock } from "../invites/service.js";
 import { env } from "../env.js";
 import { PLAN_LIMITS } from "../billing/plans.js";
+
+const adminSupportQuerySchema = z.object({ status: z.enum(["open", "resolved", "all"]).default("open") });
 
 /**
  * Platform admin panel API. Every route here legitimately needs
@@ -29,7 +31,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
     const usageByOrg = await rawDb.aiUsageEvent.groupBy({
       by: ["organizationId"],
       _count: { _all: true },
-      where: { createdAt: { gte: startOfCurrentMonth() } }
+      where: countedDraftsWhere()
     });
     const usageMap = new Map(usageByOrg.map((u) => [u.organizationId, u._count._all]));
 
@@ -66,7 +68,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
       take: 50
     });
     const aiDraftsUsedThisMonth = await rawDb.aiUsageEvent.count({
-      where: { organizationId: id, createdAt: { gte: startOfCurrentMonth() } }
+      where: { organizationId: id, ...countedDraftsWhere() }
     });
     return reply.send({ organization: { ...org, aiDraftsUsedThisMonth }, recentActivity });
   });
@@ -342,6 +344,40 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
       context: { changes: parsed.data, adminId: req.platformAdmin?.id }
     });
     return reply.send({ settings });
+  });
+
+  // Messages organizations send from their Settings page ("contact Deskly").
+  // The admin answers by email; resolving just clears it from the open list.
+  app.get("/admin/support-messages", async (req, reply) => {
+    const parsed = adminSupportQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "Invalid query" });
+    }
+    const messages = await rawDb.supportMessage.findMany({
+      where: parsed.data.status === "all" ? {} : parsed.data.status === "resolved" ? { resolvedAt: { not: null } } : { resolvedAt: null },
+      orderBy: { createdAt: "desc" },
+      take: 200,
+      include: { organization: { select: { id: true, name: true } } }
+    });
+    return reply.send({ messages });
+  });
+
+  app.patch("/admin/support-messages/:id", async (req, reply) => {
+    const params = z.object({ id: z.string().uuid() }).safeParse(req.params);
+    const body = z.object({ resolved: z.boolean() }).safeParse(req.body);
+    if (!params.success || !body.success) {
+      return reply.code(400).send({ error: "Invalid input" });
+    }
+    const existing = await rawDb.supportMessage.findUnique({ where: { id: params.data.id } });
+    if (!existing) {
+      return reply.code(404).send({ error: "Message not found" });
+    }
+    const message = await rawDb.supportMessage.update({
+      where: { id: params.data.id },
+      data: { resolvedAt: body.data.resolved ? new Date() : null },
+      include: { organization: { select: { id: true, name: true } } }
+    });
+    return reply.send({ message });
   });
 
   // DoD #18: recent errors and alerts.

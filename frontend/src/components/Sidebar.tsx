@@ -1,7 +1,7 @@
 import type { ComponentType, SVGProps } from "react";
 import { NavLink } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.js";
-import { HomeIcon, ShieldIcon, GearIcon, LogoutIcon, TicketIcon, UsersIcon, CreditCardIcon, AlertIcon, SparkleIcon } from "./icons.js";
+import { HomeIcon, ShieldIcon, GearIcon, LogoutIcon, TicketIcon, UsersIcon, CreditCardIcon, AlertIcon, SparkleIcon, MailIcon } from "./icons.js";
 
 export interface SidebarNavItem {
   label: string;
@@ -96,5 +96,6 @@ export const adminNavItems: SidebarNavItem[] = [
   { label: "Organizations", path: "/admin", icon: ShieldIcon },
   { label: "Users", path: "/admin/users", icon: UsersIcon },
   { label: "Errors", path: "/admin/errors", icon: AlertIcon },
+  { label: "Messages", path: "/admin/messages", icon: MailIcon },
   { label: "AI settings", path: "/admin/ai-settings", icon: SparkleIcon }
 ];

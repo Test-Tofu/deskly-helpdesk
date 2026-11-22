@@ -20,7 +20,7 @@ describe("listInvites()", () => {
     expect(await listInvites("token")).toEqual([{ id: "i1", email: "a@a.test", role: "AGENT" }]);
   });
 
-  it("throws ApiError(403) when the caller isn't owner/admin", async () => {
+  it("throws ApiError(403) when the caller isn't an owner", async () => {
     mockFetchOnce(403, { error: "You do not have permission to do that" });
     await expect(listInvites("agent-token")).rejects.toMatchObject({ status: 403 });
   });
@@ -31,19 +31,19 @@ describe("createInvite()", () => {
 
   it("returns the created invite and dev link", async () => {
     mockFetchOnce(201, { invite: { id: "i1", email: "a@a.test", role: "AGENT" }, devInviteLink: "http://x/accept-invite?token=abc" });
-    const result = await createInvite("token", { email: "a@a.test", role: "AGENT" });
+    const result = await createInvite("token", { email: "a@a.test" });
     expect(result.invite.id).toBe("i1");
     expect(result.devInviteLink).toContain("token=abc");
   });
 
   it("throws ApiError(403) at the seat limit", async () => {
     mockFetchOnce(403, { error: "This organization is at its seat limit (3)." });
-    await expect(createInvite("token", { email: "a@a.test", role: "AGENT" })).rejects.toMatchObject({ status: 403 });
+    await expect(createInvite("token", { email: "a@a.test" })).rejects.toMatchObject({ status: 403 });
   });
 
   it("throws ApiError(409) for a duplicate pending invite", async () => {
     mockFetchOnce(409, { error: "That email already has a pending invite" });
-    await expect(createInvite("token", { email: "a@a.test", role: "AGENT" })).rejects.toMatchObject({ status: 409 });
+    await expect(createInvite("token", { email: "a@a.test" })).rejects.toMatchObject({ status: 409 });
   });
 });
 

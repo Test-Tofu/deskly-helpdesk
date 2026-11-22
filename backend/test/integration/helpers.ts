@@ -13,6 +13,8 @@ export async function resetDatabase(): Promise<void> {
   await rawDb.$transaction([
     rawDb.comment.deleteMany(),
     rawDb.aiUsageEvent.deleteMany(),
+    rawDb.supportMessage.deleteMany(),
+    rawDb.platformSetting.deleteMany(),
     rawDb.auditLog.deleteMany(),
     rawDb.ticket.deleteMany(),
     rawDb.invite.deleteMany(),

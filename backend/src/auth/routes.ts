@@ -12,8 +12,10 @@ import {
   loginSchema,
   refreshSchema,
   requestPasswordResetSchema,
-  confirmPasswordResetSchema
+  confirmPasswordResetSchema,
+  changePasswordSchema
 } from "./schemas.js";
+import { authenticate } from "../middleware/authenticate.js";
 import { slugifyUnique } from "../lib/slug.js";
 import { recordEvent } from "../lib/auditLog.js";
 import { authRouteRateLimit } from "../lib/rateLimit.js";
@@ -258,6 +260,57 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       }
 
       return reply.send(GENERIC_RESET_RESPONSE);
+    }
+  );
+
+  // --- Change password while signed in (Settings page). -------------------
+  // Same lockout counter as login (AGENTS.md rule 7): a stolen access token
+  // must not become a free password-guessing oracle. A wrong current password
+  // is 400, not 401: the frontend treats 401 as "session expired".
+  app.post(
+    "/auth/change-password",
+    { preHandler: authenticate, config: authRouteRateLimit(10).config },
+    async (req, reply) => {
+      const parsed = changePasswordSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "Invalid input", details: parsed.error.flatten().fieldErrors });
+      }
+      const user = await rawDb.user.findUnique({ where: { id: req.tenantUser!.id } });
+      if (!user) {
+        return reply.code(401).send({ error: "Invalid or expired token" });
+      }
+
+      if (isLockedOut(user)) {
+        return reply.code(429).send({
+          error: "Too many failed attempts. Try again later.",
+          retryAfterSeconds: remainingLockoutSeconds(user)
+        });
+      }
+
+      if (!(await verifyPassword(user.passwordHash, parsed.data.currentPassword))) {
+        const next = recordFailedAttempt(user);
+        await rawDb.user.update({
+          where: { id: user.id },
+          data: { failedLoginCount: next.failedLoginCount, lockedUntil: next.lockedUntil }
+        });
+        if (next.lockedUntil) {
+          await recordEvent({
+            level: "warn",
+            message: "Account locked after repeated failed password changes",
+            organizationId: user.organizationId
+          });
+        }
+        return reply.code(400).send({ error: "Current password is incorrect" });
+      }
+
+      const passwordHash = await hashPassword(parsed.data.newPassword);
+      await rawDb.$transaction([
+        rawDb.user.update({ where: { id: user.id }, data: { passwordHash, ...clearLockout() } }),
+        // Every session ends, including this one: the client signs in again.
+        rawDb.refreshToken.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } })
+      ]);
+      await recordEvent({ level: "info", message: "Password changed", organizationId: user.organizationId });
+      return reply.send({ message: "Password updated. Please sign in again." });
     }
   );
 

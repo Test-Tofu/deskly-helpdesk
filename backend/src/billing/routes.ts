@@ -5,7 +5,7 @@ import { authenticate } from "../middleware/authenticate.js";
 import { requireRole } from "../middleware/requireRole.js";
 import { getStripeClient, getProPriceId, BillingNotConfiguredError } from "./stripeClient.js";
 import { PLAN_LIMITS } from "./plans.js";
-import { startOfCurrentMonth } from "../lib/time.js";
+import { countedDraftsWhere } from "../ai/usage.js";
 import { recordEvent } from "../lib/auditLog.js";
 import { env } from "../env.js";
 
@@ -184,7 +184,7 @@ export async function registerBillingRoutes(app: FastifyInstance): Promise<void>
       const db = forOrg(organizationId);
       const [seatsUsed, aiDraftsUsedThisMonth] = await Promise.all([
         db.user.count(),
-        db.aiUsageEvent.count({ where: { createdAt: { gte: startOfCurrentMonth() } } })
+        db.aiUsageEvent.count({ where: countedDraftsWhere() })
       ]);
       return reply.send({
         plan: org.plan,
@@ -330,7 +330,7 @@ export async function registerBillingRoutes(app: FastifyInstance): Promise<void>
         const db = forOrg(organizationId);
         const [seatsUsed, aiDraftsUsedThisMonth] = await Promise.all([
           db.user.count(),
-          db.aiUsageEvent.count({ where: { createdAt: { gte: startOfCurrentMonth() } } })
+          db.aiUsageEvent.count({ where: countedDraftsWhere() })
         ]);
 
         return reply.send({
