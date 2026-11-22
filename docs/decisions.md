@@ -567,3 +567,23 @@ is `gemini-3.1-flash-lite`, checked live against a fresh free-tier key.
 `gemini-flash-latest` timed out in the same check. Model availability changes
 without notice: if drafts start returning 502 after a Google change, check
 the Errors page for "AI draft failed" and pick another model in AI settings.
+
+## 14. Silent token refresh
+
+Access tokens last 15 minutes; users were signed out that often. `frontend/src/lib/session.ts`
+now renews them in the background. Every authenticated API call goes through
+`fetchWithAuth`: on a 401 it refreshes once and retries once. On a page reload with a
+stale access token, session restore refreshes before giving up.
+
+- **Single flight.** Refresh tokens rotate (the backend revokes the one presented), so
+  concurrent 401s share one refresh call. A second call would present a revoked token
+  and sign the user out.
+- **Cross-tab.** localStorage is shared. If our refresh is rejected but the stored
+  refresh token changed meanwhile, another tab won the race; we adopt its result.
+- **Only a rejected refresh ends the session.** Network failures and 5xx keep it, so a
+  flaky connection never signs anyone out. A rejection clears tokens, fires
+  `deskly:session-expired` (AuthProvider resets, RequireAuth redirects) and leaves a
+  one-shot notice the login page shows.
+- Both account kinds use their own refresh endpoint (decision #1 is untouched).
+- Ruled out: refreshing on a timer (wakes idle tabs, wastes rotations) and moving
+  tokens to httpOnly cookies (a backend contract change, still open from decision #4).

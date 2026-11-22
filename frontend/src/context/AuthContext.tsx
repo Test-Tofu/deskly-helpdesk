@@ -7,6 +7,7 @@ import {
   type LoginSuccess,
   type AdminLoginSuccess
 } from "../lib/api.js";
+import { refreshSession, SESSION_EXPIRED_EVENT } from "../lib/session.js";
 import {
   saveSession,
   loadSession,
@@ -69,7 +70,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       if (session.kind === "tenant") {
-        const result = await getMe(session.accessToken);
+        let result = await getMe(session.accessToken);
+        // A reload after 15 minutes means the stored access token is stale but the
+        // refresh token is usually still good: renew silently instead of signing out.
+        if (result.status === "unauthorized" && (await refreshSession()) === "ok") {
+          result = await getMe(loadSession()?.accessToken ?? session.accessToken);
+        }
         if (cancelled) return;
         if (result.status === "ok") {
           setAccountKind("tenant");
@@ -79,7 +85,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           clearSession();
         }
       } else {
-        const result = await pingAdminSession(session.accessToken);
+        let result = await pingAdminSession(session.accessToken);
+        if (result.status === "unauthorized" && (await refreshSession()) === "ok") {
+          result = await pingAdminSession(loadSession()?.accessToken ?? session.accessToken);
+        }
         if (cancelled) return;
         if (result.status === "ok") {
           setAccountKind("admin");
@@ -99,6 +108,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  // lib/session.ts fires this when a refresh was REJECTED (the session is
+  // truly over, e.g. a revoked refresh token or a password change on another
+  // device). Tokens are already cleared there; reset UI state so RequireAuth
+  // redirects to /login. No server logout call: the tokens are already dead.
+  useEffect(() => {
+    function onSessionExpired() {
+      setAccountKind(null);
+      setUser(null);
+      setOrganization(null);
+      setAdmin(null);
+    }
+    window.addEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
   }, []);
 
   const applyTenantLogin = useCallback((result: LoginSuccess) => {

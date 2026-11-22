@@ -1,4 +1,5 @@
 import { API_URL } from "./config.js";
+import { fetchWithAuth } from "./session.js";
 
 // An invite's role is "OWNER" | "AGENT" — not just AGENT — because
 // /invites/accept is shared by both the tenant-owner invite flow below
@@ -37,10 +38,7 @@ export class ApiError extends Error {
 async function authedFetch(path: string, accessToken: string, init?: RequestInit): Promise<unknown> {
   let res: Response;
   try {
-    res = await fetch(`${API_URL}${path}`, {
-      ...init,
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}`, ...init?.headers }
-    });
+    res = await fetchWithAuth(path, init, accessToken);
   } catch {
     throw new ApiError(0, "Could not reach the server. Is the backend running?");
   }
