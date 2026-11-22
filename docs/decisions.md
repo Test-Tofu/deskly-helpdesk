@@ -518,7 +518,7 @@ org-scoped ADMIN role from decision #9 (an owner invites AGENTS only; only
 the platform admin grants OWNER, see #11).
 
 **AI drafts (`backend/src/ai/`).**
-- Provider: Google Gemini (`gemini-2.5-flash`) over plain REST, free tier. It
+- Provider: Google Gemini (`gemini-3.1-flash-lite`) over plain REST, free tier. It
   is the only option that costs nothing and needs no card. The provider and
   model are read from the `PlatformSetting` row the admin AI settings page
   edits, so swapping to a paid model is a settings change plus one new class
@@ -560,3 +560,10 @@ Setup: `docs/deploy.md`.
 
 **Still open:** Sentry (or equivalent) 5xx alerting, real email delivery,
 httpOnly-cookie tokens.
+
+**Model note (2026-11-22).** `gemini-2.5-flash` was already closed to new
+Google accounts (HTTP 404 "no longer available to new users"), so the default
+is `gemini-3.1-flash-lite`, checked live against a fresh free-tier key.
+`gemini-flash-latest` timed out in the same check. Model availability changes
+without notice: if drafts start returning 502 after a Google change, check
+the Errors page for "AI draft failed" and pick another model in AI settings.

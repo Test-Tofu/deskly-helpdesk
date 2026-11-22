@@ -9,7 +9,7 @@ import { countedDraftsWhere } from "./usage.js";
 import { draftParamsSchema } from "./schemas.js";
 import type { Ticket } from "@prisma/client";
 
-const DEFAULT_SETTINGS = { aiEnabled: true, aiProvider: "gemini", aiModel: "gemini-2.5-flash" };
+const DEFAULT_SETTINGS = { aiEnabled: true, aiProvider: "gemini", aiModel: "gemini-3.1-flash-lite" };
 
 /**
  * POST /tickets/:id/draft: suggest a reply for a ticket. Returns text only;
