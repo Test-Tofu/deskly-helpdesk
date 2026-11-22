@@ -1,3 +1,4 @@
+import { describeError } from "../lib/errors.js";
 import { useState, type FormEvent } from "react";
 import { createOrganizationInvite, type AdminInvite, type OrgRole } from "../lib/admin.js";
 import { TextField } from "./TextField.js";
@@ -32,7 +33,7 @@ export function AdminCreateUserForm({ accessToken, organizationId, onCreated }: 
       const result = await createOrganizationInvite(accessToken, organizationId, { email, role });
       onCreated(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create this user.");
+      setError(describeError(err, "Could not create this user."));
     } finally {
       setIsSubmitting(false);
     }

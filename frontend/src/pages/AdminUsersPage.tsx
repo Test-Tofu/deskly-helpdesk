@@ -1,3 +1,4 @@
+import { describeError } from "../lib/errors.js";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { AppShell } from "../components/AppShell.js";
@@ -19,7 +20,7 @@ export function AdminUsersPage() {
     const handle = setTimeout(() => {
       listAllUsers(accessToken, search.trim() || undefined)
         .then(setUsers)
-        .catch(() => setError("Could not load users."));
+        .catch((err) => setError(describeError(err, "Could not load users.")));
     }, 200);
     return () => clearTimeout(handle);
   }, [accessToken, search]);

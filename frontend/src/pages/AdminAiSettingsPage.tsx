@@ -1,3 +1,4 @@
+import { describeError } from "../lib/errors.js";
 import { useEffect, useState, type FormEvent } from "react";
 import { AppShell } from "../components/AppShell.js";
 import { PageHeader } from "../components/PageHeader.js";
@@ -26,7 +27,7 @@ export function AdminAiSettingsPage() {
         setModel(s.aiModel);
         setLoaded(true);
       })
-      .catch(() => setMessage({ kind: "error", text: "Could not load AI settings." }));
+      .catch((err) => setMessage({ kind: "error", text: describeError(err, "Could not load AI settings.") }));
   }, [accessToken]);
 
   async function handleSave(event: FormEvent) {
@@ -37,7 +38,7 @@ export function AdminAiSettingsPage() {
       await updateAiSettings(accessToken, { aiEnabled: enabled, aiProvider: provider, aiModel: model });
       setMessage({ kind: "info", text: "Saved." });
     } catch (err) {
-      setMessage({ kind: "error", text: err instanceof Error ? err.message : "Could not save." });
+      setMessage({ kind: "error", text: describeError(err, "Could not save.") });
     } finally {
       setSaving(false);
     }

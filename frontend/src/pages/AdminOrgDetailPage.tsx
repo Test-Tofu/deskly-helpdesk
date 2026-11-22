@@ -1,3 +1,4 @@
+import { describeError } from "../lib/errors.js";
 import { useCallback, useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { AppShell } from "../components/AppShell.js";
@@ -69,7 +70,7 @@ export function AdminOrgDetailPage() {
         if (err instanceof ApiError && err.status === 404) {
           setNotFound(true);
         } else {
-          setError(err instanceof Error ? err.message : "Could not load this organization.");
+          setError(describeError(err, "Could not load this organization."));
         }
       });
   }, [accessToken, id]);
@@ -85,7 +86,7 @@ export function AdminOrgDetailPage() {
       await changeUserRole(accessToken, id, userId, role);
       load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not change that user's role.");
+      setError(describeError(err, "Could not change that user's role."));
     }
   }
 
@@ -100,7 +101,7 @@ export function AdminOrgDetailPage() {
       });
       setOrg((prev) => (prev ? { ...prev, ...updated } : prev));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save limits.");
+      setError(describeError(err, "Could not save limits."));
     } finally {
       setIsSavingLimits(false);
     }
@@ -113,7 +114,7 @@ export function AdminOrgDetailPage() {
       await setOrganizationPlan(accessToken, id, plan);
       load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not change the plan.");
+      setError(describeError(err, "Could not change the plan."));
     }
   }
 
@@ -125,7 +126,7 @@ export function AdminOrgDetailPage() {
       const updated = await setOrganizationSuspension(accessToken, id, !org.suspended);
       setOrg((prev) => (prev ? { ...prev, ...updated } : prev));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not change suspension state.");
+      setError(describeError(err, "Could not change suspension state."));
     } finally {
       setIsTogglingSuspension(false);
     }

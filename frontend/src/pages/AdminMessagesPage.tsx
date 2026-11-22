@@ -1,3 +1,4 @@
+import { describeError } from "../lib/errors.js";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { AppShell } from "../components/AppShell.js";
@@ -24,7 +25,7 @@ export function AdminMessagesPage() {
     setError(null);
     listSupportMessages(accessToken, status)
       .then(setMessages)
-      .catch(() => setError("Could not load messages."));
+      .catch((err) => setError(describeError(err, "Could not load messages.")));
   }, [accessToken, status]);
 
   useEffect(() => {
@@ -36,8 +37,8 @@ export function AdminMessagesPage() {
     try {
       await setSupportMessageResolved(accessToken, message.id, !message.resolvedAt);
       load();
-    } catch {
-      setError("Could not update the message.");
+    } catch (err) {
+      setError(describeError(err, "Could not update the message."));
     }
   }
 
