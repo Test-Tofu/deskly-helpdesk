@@ -5,6 +5,8 @@ import { authenticateAdmin } from "../middleware/authenticateAdmin.js";
 import { recordEvent } from "../lib/auditLog.js";
 import { idParamSchema } from "../lib/params.js";
 import { countedDraftsWhere } from "../ai/usage.js";
+import { startOfCurrentMonth } from "../lib/time.js";
+import { sendTestAlert } from "../lib/sentry.js";
 import { createInvite, withOrgLock } from "../invites/service.js";
 import { env } from "../env.js";
 import { PLAN_LIMITS } from "../billing/plans.js";
@@ -26,6 +28,21 @@ const adminSupportQuerySchema = z.object({ status: z.enum(["open", "resolved", "
  * use `rawDb` directly rather than `forOrg()` — this file is one of the
  * two call sites allowed to, per the comment on rawDb in src/db.ts.
  */
+/** Platform-wide AI usage and estimated cost for the current month (successful drafts only). */
+async function aiUsageThisMonth() {
+  const sum = await rawDb.aiUsageEvent.aggregate({
+    where: { succeeded: true, createdAt: { gte: startOfCurrentMonth() } },
+    _count: { _all: true },
+    _sum: { estimatedCostMicroUsd: true, promptTokens: true, completionTokens: true }
+  });
+  return {
+    drafts: sum._count._all,
+    costMicroUsd: sum._sum.estimatedCostMicroUsd ?? 0,
+    promptTokens: sum._sum.promptTokens ?? 0,
+    completionTokens: sum._sum.completionTokens ?? 0
+  };
+}
+
 export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
   app.addHook("preHandler", authenticateAdmin);
 
@@ -41,9 +58,11 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
     const usageByOrg = await rawDb.aiUsageEvent.groupBy({
       by: ["organizationId"],
       _count: { _all: true },
+      _sum: { estimatedCostMicroUsd: true },
       where: countedDraftsWhere()
     });
     const usageMap = new Map(usageByOrg.map((u) => [u.organizationId, u._count._all]));
+    const costMap = new Map(usageByOrg.map((u) => [u.organizationId, u._sum.estimatedCostMicroUsd ?? 0]));
 
     return reply.send({
       organizations: orgs.map((org) => ({
@@ -57,6 +76,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
         seatsUsed: org._count.users,
         aiDraftLimit: org.aiDraftLimit,
         aiDraftsUsedThisMonth: usageMap.get(org.id) ?? 0,
+        aiCostThisMonthMicroUsd: costMap.get(org.id) ?? 0,
         createdAt: org.createdAt
       }))
     });
@@ -84,7 +104,12 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
     const aiDraftsUsedThisMonth = await rawDb.aiUsageEvent.count({
       where: { organizationId: id, ...countedDraftsWhere() }
     });
-    return reply.send({ organization: { ...org, aiDraftsUsedThisMonth }, recentActivity });
+    const cost = await rawDb.aiUsageEvent.aggregate({
+      where: { organizationId: id, succeeded: true, createdAt: { gte: startOfCurrentMonth() } },
+      _sum: { estimatedCostMicroUsd: true }
+    });
+    const aiCostThisMonthMicroUsd = cost._sum.estimatedCostMicroUsd ?? 0;
+    return reply.send({ organization: { ...org, aiDraftsUsedThisMonth, aiCostThisMonthMicroUsd }, recentActivity });
   });
 
   // DoD #15: change a plan's limits and see the change take effect.
@@ -458,12 +483,15 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
   // Feature 6: "AI settings" — one platform-wide row (see PlatformSetting).
   app.get("/admin/settings/ai", async (_req, reply) => {
     const settings = await rawDb.platformSetting.upsert({ where: { id: "singleton" }, update: {}, create: { id: "singleton" } });
-    return reply.send({ settings });
+    return reply.send({ settings, usageThisMonth: await aiUsageThisMonth() });
   });
   const aiSettingsSchema = z.object({
     aiEnabled: z.boolean().optional(),
     aiProvider: z.string().trim().min(1).max(60).optional(),
-    aiModel: z.string().trim().min(1).max(120).optional()
+    aiModel: z.string().trim().min(1).max(120).optional(),
+    // micro-USD per 1M tokens; the UI edits dollars and converts. Capped at $1000 per 1M tokens.
+    aiInputPriceMicroUsdPerMTok: z.number().int().min(0).max(1_000_000_000).optional(),
+    aiOutputPriceMicroUsdPerMTok: z.number().int().min(0).max(1_000_000_000).optional()
   });
   app.patch("/admin/settings/ai", async (req, reply) => {
     const parsed = aiSettingsSchema.safeParse(req.body);
@@ -480,7 +508,15 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
       message: "Platform admin changed AI settings",
       context: { changes: parsed.data, adminId: req.platformAdmin?.id }
     });
-    return reply.send({ settings });
+    return reply.send({ settings, usageThisMonth: await aiUsageThisMonth() });
+  });
+
+  // Proves the Sentry DSN works: sends one clearly labeled test error and
+  // reports whether Sentry is configured. Never throttled, never a real 5xx.
+  app.post("/admin/diagnostics/sentry-test", async (req, reply) => {
+    const result = await sendTestAlert();
+    await recordEvent({ level: "info", message: "Platform admin sent a Sentry test alert", context: { adminId: req.platformAdmin?.id, enabled: result.enabled } });
+    return reply.send(result);
   });
 
   // Messages organizations send from their Settings page ("contact Deskly").

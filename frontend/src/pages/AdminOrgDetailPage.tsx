@@ -1,4 +1,5 @@
 import { describeError } from "../lib/errors.js";
+import { InviteLinkNotice } from "../components/InviteLinkNotice.js";
 import { useCallback, useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { AppShell } from "../components/AppShell.js";
@@ -25,7 +26,8 @@ import {
   type AdminOrganizationDetail,
   type AdminOrgUser,
   type AdminInvite,
-  type OrgRole
+  type OrgRole,
+  formatMicroUsd
 } from "../lib/admin.js";
 import { loadSession } from "../lib/tokens.js";
 
@@ -202,10 +204,7 @@ export function AdminOrgDetailPage() {
       ) : null}
       {devInviteLink ? (
         <div className="mb-4">
-          <Alert variant="info">
-            User created. No email provider is wired up yet, so here's the link directly:{" "}
-            <span className="break-all font-mono text-xs">{devInviteLink}</span>
-          </Alert>
+          <InviteLinkNotice link={devInviteLink} heading="User created." />
         </div>
       ) : null}
 
@@ -370,6 +369,10 @@ export function AdminOrgDetailPage() {
                   <dd className="font-medium text-slate-900">
                     {org.aiDraftsUsedThisMonth} / {org.aiDraftLimit}
                   </dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-slate-500">AI cost this month (est.)</dt>
+                  <dd className="font-medium text-slate-900">{formatMicroUsd(org.aiCostThisMonthMicroUsd)}</dd>
                 </div>
               </dl>
               <div className="flex gap-2">

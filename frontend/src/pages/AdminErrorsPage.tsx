@@ -7,7 +7,7 @@ import { Badge } from "../components/Badge.js";
 import { Alert } from "../components/Alert.js";
 import { Button } from "../components/Button.js";
 import { adminNavItems } from "../components/Sidebar.js";
-import { listErrors, type AdminErrorEntry } from "../lib/admin.js";
+import { listErrors, sendSentryTestAlert, type AdminErrorEntry } from "../lib/admin.js";
 import { loadSession } from "../lib/tokens.js";
 
 type Level = "error" | "warn" | "info";
@@ -19,6 +19,28 @@ export function AdminErrorsPage() {
   const [level, setLevel] = useState<Level>("error");
   const [entries, setEntries] = useState<AdminErrorEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isTesting, setIsTesting] = useState(false);
+  const [testResult, setTestResult] = useState<string | null>(null);
+
+  async function handleTestAlert() {
+    setIsTesting(true);
+    setTestResult(null);
+    setError(null);
+    try {
+      const result = await sendSentryTestAlert(accessToken);
+      setTestResult(
+        !result.enabled
+          ? "Sentry is not configured on the server (no SENTRY_DSN). Add it to backend/.env and restart the backend."
+          : result.delivered
+            ? "Test alert sent to Sentry. Check your Sentry Issues page and your email within a minute."
+            : "Test alert queued but Sentry did not confirm delivery in time. Check the DSN and try again."
+      );
+    } catch (err) {
+      setError(describeError(err, "Could not send the test alert."));
+    } finally {
+      setIsTesting(false);
+    }
+  }
 
   const load = useCallback(() => {
     setError(null);
@@ -37,9 +59,14 @@ export function AdminErrorsPage() {
         title="Errors"
         subtitle="Most recent first."
         actions={
-          <Button variant="secondary" onClick={load}>
-            Refresh
-          </Button>
+          <>
+            <Button variant="secondary" onClick={() => void handleTestAlert()} isLoading={isTesting}>
+              Send test alert
+            </Button>
+            <Button variant="secondary" onClick={load}>
+              Refresh
+            </Button>
+          </>
         }
       />
       <div className="mb-3 flex gap-2">
@@ -55,6 +82,11 @@ export function AdminErrorsPage() {
         ))}
       </div>
       {error ? <Alert variant="error">{error}</Alert> : null}
+      {testResult ? (
+        <div className="mb-3">
+          <Alert variant="info">{testResult}</Alert>
+        </div>
+      ) : null}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-slate-200 bg-slate-50 text-xs font-medium uppercase tracking-wide text-slate-500">

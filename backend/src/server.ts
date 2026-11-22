@@ -1,8 +1,13 @@
 import { buildApp } from "./app.js";
 import { env } from "./env.js";
 import { logger } from "./lib/logger.js";
+import { initSentry, flushSentry } from "./lib/sentry.js";
 
 async function main(): Promise<void> {
+  // First, so anything that goes wrong while the rest starts up is reported too.
+  const sentryOn = initSentry();
+  logger.info({ sentry: sentryOn ? "enabled" : "disabled (no SENTRY_DSN)" }, "Error alerting");
+
   const app = await buildApp();
 
   process.on("unhandledRejection", (reason) => {
@@ -10,13 +15,15 @@ async function main(): Promise<void> {
   });
   process.on("uncaughtException", (err) => {
     logger.error({ err }, "Uncaught exception");
-    process.exit(1);
+    // Sentry's own handler captures it; give the event a moment to leave before exiting.
+    void flushSentry(2000).finally(() => process.exit(1));
   });
 
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.on(signal, async () => {
       logger.info({ signal }, "Shutting down");
       await app.close();
+      await flushSentry(2000);
       process.exit(0);
     });
   }
@@ -27,5 +34,5 @@ async function main(): Promise<void> {
 
 main().catch((err) => {
   logger.error({ err }, "Fatal error during startup");
-  process.exit(1);
+  void flushSentry(2000).finally(() => process.exit(1));
 });

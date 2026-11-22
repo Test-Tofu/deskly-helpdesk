@@ -6,10 +6,17 @@ import { recordEvent } from "../lib/auditLog.js";
 import { getProvider, AiNotConfiguredError } from "./provider.js";
 import { buildDraftPrompt } from "./prompt.js";
 import { countedDraftsWhere } from "./usage.js";
+import { computeCostMicroUsd } from "./cost.js";
 import { draftParamsSchema } from "./schemas.js";
 import type { Ticket } from "@prisma/client";
 
-const DEFAULT_SETTINGS = { aiEnabled: true, aiProvider: "gemini", aiModel: "gemini-3.1-flash-lite" };
+const DEFAULT_SETTINGS = {
+  aiEnabled: true,
+  aiProvider: "gemini",
+  aiModel: "gemini-3.1-flash-lite",
+  aiInputPriceMicroUsdPerMTok: 250_000,
+  aiOutputPriceMicroUsdPerMTok: 1_500_000
+};
 
 /**
  * POST /tickets/:id/draft: suggest a reply for a ticket. Returns text only;
@@ -98,7 +105,12 @@ export async function registerAiRoutes(app: FastifyInstance): Promise<void> {
 
       await db.aiUsageEvent.update({
         where: { id: reservation.eventId },
-        data: { succeeded: true, promptTokens: result.promptTokens, completionTokens: result.completionTokens }
+        data: {
+          succeeded: true,
+          promptTokens: result.promptTokens,
+          completionTokens: result.completionTokens,
+          estimatedCostMicroUsd: computeCostMicroUsd(result.promptTokens, result.completionTokens, settings)
+        }
       });
 
       return reply.send({ draft: result.text, used: reservation.used, limit: reservation.limit });

@@ -3,6 +3,7 @@ import { useAuth } from "../context/AuthContext.js";
 import { AppShell } from "../components/AppShell.js";
 import { PageHeader } from "../components/PageHeader.js";
 import { Button } from "../components/Button.js";
+import { InviteLinkNotice } from "../components/InviteLinkNotice.js";
 import { Alert } from "../components/Alert.js";
 import { Modal } from "../components/Modal.js";
 import { Badge } from "../components/Badge.js";
@@ -66,12 +67,7 @@ export function TeamPage() {
       />
 
       {error ? <Alert variant="error">{error}</Alert> : null}
-      {devInviteLink ? (
-        <Alert variant="info">
-          Invite sent. No email provider is wired up yet, so here's the link directly:{" "}
-          <span className="break-all font-mono text-xs">{devInviteLink}</span>
-        </Alert>
-      ) : null}
+      {devInviteLink ? <InviteLinkNotice link={devInviteLink} heading="Invite created." /> : null}
 
       <div className="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white">
         <table className="w-full text-left text-sm">

@@ -6,64 +6,73 @@ The recorded result of checking the running app, written to answer the brief's
 mapped to its evidence is in that file; this one is the receipt.
 
 - **Date:** 2026-11-22
-- **Code under test:** branch `samchenexe/admin-user-controls-seats-docs-d33980ad` (merged to `main`)
+- **Code under test:** branch `samchenexe/sentry-and-draft-costs-d33980ad` (merged to `main`)
 - **Environment:** a fresh backend started from that branch on a scratch port
   (`NODE_ENV=development`, so the production rate limits were active), against
   a freshly reset and seeded **test** Postgres, with real Stripe test-mode keys
-  and a real Gemini key configured. Not the live site: none exists yet.
+  and a real Gemini key configured, and **no Sentry DSN**. Not the live site:
+  none exists yet.
 
 ## Result
 
 | Layer | Command | Result |
 |---|---|---|
-| Backend unit tests | `npm run test:unit --workspace backend` | **115 passed** (11 files) |
-| Backend integration tests (real Postgres, app in-process) | `npm run test:integration --workspace backend` | **162 passed** (10 files) |
-| Frontend tests (Testing Library, jsdom) | `npm run test --workspace frontend` | **213 passed** (25 files) |
+| Backend unit tests | `npm run test:unit --workspace backend` | **135 passed** (12 files) |
+| Backend integration tests (real Postgres, app in-process) | `npm run test:integration --workspace backend` | **174 passed** (11 files) |
+| Frontend tests (Testing Library, jsdom) | `npm run test --workspace frontend` | **239 passed** (30 files) |
 | Typecheck, lint, build | backend `typecheck` and `lint`; frontend `typecheck`, `lint`, `build` | all clean |
-| **End-to-end against the running API** | `npm run verify:e2e` | **139 passed, 0 failed, 0 skipped** |
+| Migrations | all migrations applied to an empty database, then `prisma migrate diff` against `schema.prisma` | **empty diff**: the migration chain reproduces the schema exactly |
+| **End-to-end against the running API** | `npm run verify:e2e` | **144 passed, 0 failed, 1 skipped** |
 
 Things the end-to-end run exercised for real, not mocked: a real Gemini draft
-(HTTP 200, usage 1 of 50, shown on the plan page); a real Stripe Checkout
-Session (a `checkout.stripe.com` URL); Stripe webhook signature rejection; the
-production rate limits (the script paces itself under the 10-per-minute login
-limit); and the account lockout after 5 wrong passwords.
+(HTTP 200, usage 1 of 50, shown on the plan page, with its estimated cost
+recorded); a real Stripe Checkout Session (a `checkout.stripe.com` URL); Stripe
+webhook signature rejection; the production rate limits (the script paces
+itself under the 10-per-minute login limit); and the account lockout after 5
+wrong passwords. The one skip is real Sentry delivery, because this server had
+no `SENTRY_DSN`.
 
-Bugs this verification pass found and fixed (they are why it was worth doing):
+Bugs this verification found and fixed (they are why it was worth doing):
 - `redactSensitive()` never redacted `passwordHash`, `accessToken` or `refreshToken` (case mismatch); no test existed. Fixed, tested.
 - Invite tokens would have been written to the HTTP request log (they ride in the URL path). Masked, tested.
 - URL ids and the login body were cast, not validated. Validated with zod, tested.
 - The role used for authorization came from the token, so a demotion took up to 15 minutes to apply. It is now read from the database per request.
 - "Draft reply with AI", "Revoke invite" and checkout all failed from the browser (a JSON content-type on a body-less request). Found by calling the real client code against the running server; server-side tests had missed it. Fixed, tested.
-- The ticket page went blank after changing status (the PATCH response has no comments). Fixed, with a regression test.
+- The ticket page went blank after changing status (the PATCH response has no comments). Fixed, with a regression test; a render crash now shows a message instead of a blank page.
+- Sentry v11 collects headers, cookies, request bodies, query strings, user info, database query data and **local variables from stack frames** by default. Each is switched off explicitly and tested, and the browser SDK strips the tokens that live in this app's page URLs.
+- A Prisma error message can print the whole failed query, including a password hash. Strings sent to the audit log or Sentry are now scrubbed.
 
 ## What was checked, section by section
 
-The 139 checks are listed in the output below. In summary: sign-up and sessions
+The 144 checks are listed in the output below. In summary: sign-up and sessions
 (incl. a second signup staying separate, refresh rotation, logout), password
 reset and change, tickets and tenant isolation (a guessed id from another
 organization is a 404 for read, update, comment and draft), invites and the
 seat rule (a pending invite does not use a seat; the limit is enforced when a
 seat is taken), role refusals (agent vs owner), AI drafts (counted, limited,
-isolated, switchable by the admin), billing gating, contact-Deskly, security
-headers, CORS, validation and safe errors, and the whole admin panel (limits
-take effect, plans, organization and user suspension, deleting a user, canceling
-an invite, AI settings, errors, users, messages), then brute-force lockout.
+costed, isolated, switchable by the admin), billing gating, contact-Deskly,
+security headers, CORS, validation and safe errors, and the whole admin panel
+(limits take effect, plans, organization and user suspension, deleting a user,
+canceling an invite, AI settings and cost, errors, the Sentry test endpoint,
+users, messages), then brute-force lockout.
 
 ## What was NOT checked
 
 (Also printed at the end of every run of the script.)
 
+- **Delivery to a real Sentry project, and the alert email.** The wiring is
+  tested with the SDK mocked (a 500 is reported once, a 4xx never is, secrets
+  are scrubbed, repeats are throttled). A real send needs a DSN; use the admin
+  Errors page "Send test alert" button once it is set.
 - **A real Stripe upgrade.** Paying through hosted Checkout with a test card,
   then the webhook flipping the plan to Pro, and a Stripe-backed downgrade.
   Needs a browser and `stripe listen`. The paid path is covered only by
   `billing.test.ts` with the Stripe SDK mocked.
 - **The live URL, the CI pipeline run, and the deploy.** Nothing is deployed;
   the deploy jobs have never run.
-- **The 5xx alert.** Not built (definition of done 21). Errors are logged
-  without secrets and listed on the admin Errors page.
 - **Anything in a real browser.** Layout, the pinned sidebar, the auto-growing
-  comment box and dialogs are covered by jsdom component tests, which have no
-  layout engine, and were checked by eye. No automated browser run.
+  comment box, dialogs and the error-boundary page are covered by jsdom
+  component tests, which have no layout engine, and were checked by eye.
 - **AI draft quality**, **real email**, **load**, **token expiry in real time**
   (mocked in unit tests; the refresh contract is exercised live by the script),
   and **accessibility** beyond roles and labels.
@@ -72,7 +81,7 @@ an invite, AI settings, errors, users, messages), then brute-force lockout.
 
 ```text
 == Deskly end-to-end verification against http://127.0.0.1:4010 ==
-   2026-11-22T05:44:51Z
+   2026-11-22T06:08:36Z
 
 -- 1. Sign up, sessions, log out (DoD 1, 2, 10) --
   [ok]   signup creates org A with an owner
@@ -183,6 +192,7 @@ an invite, AI settings, errors, users, messages), then brute-force lockout.
   [ok]     ...sees its 3 users
   [ok]     ...and recent activity
   [ok]     ...with its billing state
+  [ok]     ...and the estimated AI cost of its draft is recorded (brief feature 4: usage and cost)
   [ok]   admin raises org A's seat limit to 10
   [ok]     ...and org A can invite again: the change took effect
   [ok]   AI draft limit: with 1 allowed and 1 used, the next draft is stopped (DoD 7)
@@ -216,6 +226,8 @@ an invite, AI settings, errors, users, messages), then brute-force lockout.
   [ok]   admin changes a role
   [ok]   admin cannot demote an organization's sole remaining owner
   [ok]   admin reads the AI settings
+  [ok]     ...with the list prices used for cost estimates
+  [ok]     ...and this month's platform-wide usage and cost
   [ok]   admin turns AI drafts off
   [ok]     ...and drafts are refused (503) for every organization
   [ok]   admin restores the AI setting
@@ -225,6 +237,9 @@ an invite, AI settings, errors, users, messages), then brute-force lockout.
   [ok]   admin searches users across organizations
   [ok]     ...and finds the users
   [ok]     ...and the response includes no password hash
+  [ok]   admin's Send test alert answers
+  [ok]     ...and says whether Sentry is configured on this server (false)
+  [skip] Sentry delivery: no SENTRY_DSN on this server (set it in backend/.env to exercise a real send)
   [ok]   admin reads the contact-Deskly messages
   [ok]   admin resolves a message
 
@@ -234,7 +249,7 @@ an invite, AI settings, errors, users, messages), then brute-force lockout.
   [ok]   the account is now locked: even the CORRECT password is refused (429)
   [ok]     ...with a retry-after hint
 
-== 139 passed, 0 failed, 0 skipped ==
+== 144 passed, 0 failed, 1 skipped ==
 
 NOT checked by this script (see docs/qa-checklist.md for how each is covered or why not):
   - Browser UI: pages, dialogs, layout. Covered only by component tests (Testing Library); no real-browser run.
@@ -243,7 +258,9 @@ NOT checked by this script (see docs/qa-checklist.md for how each is covered or 
   - A downgrade of a Stripe-backed subscription (same reason).
   - The quality of an AI draft (only that one is produced, counted, limited, and isolated per organization).
   - Real email delivery (none is wired up: links are shown on screen, as the brief allows).
-  - The 5xx alert (definition of done 21): not built yet. Errors are logged and visible on the admin Errors page only.
+  - A real 5xx reaching Sentry. The wiring (a 500 is reported once, a 4xx never is, secrets scrubbed) is proven by integration
+    tests with the SDK mocked. This script sends a real test event only when the server has a SENTRY_DSN.
+  - That an alert email arrives. That depends on your Sentry alert rule, which lives in Sentry, not here.
   - The live URL, the CI pipeline run, and the deploy: not set up yet.
   - Load, and token refresh after 15 minutes of real time (covered by unit tests with mocked time).
 script exit code: 0

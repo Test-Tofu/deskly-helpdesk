@@ -182,3 +182,88 @@ describe("POST /tickets/:id/draft", () => {
     expect(res.statusCode).toBe(200);
   });
 });
+
+describe("draft cost recording (brief feature 4: record usage and cost)", () => {
+  async function adminToken() {
+    const { hashPassword } = await import("../../src/auth/password.js");
+    await rawDb.platformAdmin.create({ data: { email: "admin@cost.test", passwordHash: await hashPassword("Admin-Pass-123456") } });
+    const res = await app.inject({ method: "POST", url: "/admin/auth/login", payload: { email: "admin@cost.test", password: "Admin-Pass-123456" } });
+    return res.json().accessToken as string;
+  }
+
+  it("stores the estimated cost of each draft at the default list prices (184 in + 88 out = 178 micro-USD)", async () => {
+    mocks.generate.mockResolvedValue({ text: "Hello.", promptTokens: 184, completionTokens: 88 });
+    const org = await signup("owner@cost1.test", "Cost Org 1");
+    const ticketId = await createTicket(org.accessToken);
+
+    expect((await draft(org.accessToken, ticketId)).statusCode).toBe(200);
+
+    const event = await rawDb.aiUsageEvent.findFirstOrThrow({ where: { organizationId: org.organization.id } });
+    expect(event.estimatedCostMicroUsd).toBe(178);
+    expect(event.promptTokens).toBe(184);
+    expect(event.completionTokens).toBe(88);
+  });
+
+  it("a failed draft records no cost (its reservation is refunded)", async () => {
+    mocks.generate.mockRejectedValue(new Error("Gemini returned HTTP 503"));
+    const org = await signup("owner@cost2.test", "Cost Org 2");
+    const ticketId = await createTicket(org.accessToken);
+
+    expect((await draft(org.accessToken, ticketId)).statusCode).toBe(502);
+
+    const sum = await rawDb.aiUsageEvent.aggregate({ _sum: { estimatedCostMicroUsd: true } });
+    expect(sum._sum.estimatedCostMicroUsd).toBeNull();
+  });
+
+  it("the admin sees cost per organization (list and detail) and this month's platform total", async () => {
+    mocks.generate.mockResolvedValue({ text: "Hello.", promptTokens: 184, completionTokens: 88 });
+    const org = await signup("owner@cost3.test", "Cost Org 3");
+    const ticketId = await createTicket(org.accessToken);
+    await draft(org.accessToken, ticketId);
+    await draft(org.accessToken, ticketId);
+    const token = await adminToken();
+    const auth = { authorization: `Bearer ${token}` };
+
+    const detail = await app.inject({ method: "GET", url: `/admin/organizations/${org.organization.id}`, headers: auth });
+    expect(detail.json().organization.aiDraftsUsedThisMonth).toBe(2);
+    expect(detail.json().organization.aiCostThisMonthMicroUsd).toBe(356);
+
+    const list = await app.inject({ method: "GET", url: "/admin/organizations", headers: auth });
+    const row = list.json().organizations.find((o: { id: string }) => o.id === org.organization.id);
+    expect(row.aiCostThisMonthMicroUsd).toBe(356);
+
+    const settings = await app.inject({ method: "GET", url: "/admin/settings/ai", headers: auth });
+    expect(settings.json().usageThisMonth).toEqual({ drafts: 2, costMicroUsd: 356, promptTokens: 368, completionTokens: 176 });
+  });
+
+  it("changing the prices in the admin panel changes what later drafts are estimated at", async () => {
+    mocks.generate.mockResolvedValue({ text: "Hello.", promptTokens: 1000, completionTokens: 1000 });
+    const org = await signup("owner@cost4.test", "Cost Org 4");
+    const ticketId = await createTicket(org.accessToken);
+    const token = await adminToken();
+    const auth = { authorization: `Bearer ${token}` };
+
+    // $1.00 in and $2.00 out per 1M tokens.
+    const patch = await app.inject({
+      method: "PATCH",
+      url: "/admin/settings/ai",
+      headers: auth,
+      payload: { aiInputPriceMicroUsdPerMTok: 1_000_000, aiOutputPriceMicroUsdPerMTok: 2_000_000 }
+    });
+    expect(patch.statusCode).toBe(200);
+    expect(patch.json().settings).toMatchObject({ aiInputPriceMicroUsdPerMTok: 1_000_000, aiOutputPriceMicroUsdPerMTok: 2_000_000 });
+
+    await draft(org.accessToken, ticketId);
+    const event = await rawDb.aiUsageEvent.findFirstOrThrow({ where: { organizationId: org.organization.id } });
+    expect(event.estimatedCostMicroUsd).toBe(3000); // 1000 * $1 / 1M + 1000 * $2 / 1M = $0.003
+  });
+
+  it("rejects a negative, fractional or absurd price", async () => {
+    const token = await adminToken();
+    const auth = { authorization: `Bearer ${token}` };
+    for (const bad of [{ aiInputPriceMicroUsdPerMTok: -1 }, { aiOutputPriceMicroUsdPerMTok: 1.5 }, { aiInputPriceMicroUsdPerMTok: 9_999_999_999 }]) {
+      const res = await app.inject({ method: "PATCH", url: "/admin/settings/ai", headers: auth, payload: bad });
+      expect(res.statusCode, JSON.stringify(bad)).toBe(400);
+    }
+  });
+});

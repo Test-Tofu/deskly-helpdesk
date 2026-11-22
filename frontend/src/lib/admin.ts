@@ -13,6 +13,8 @@ export interface AdminOrganizationSummary {
   seatsUsed: number;
   aiDraftLimit: number;
   aiDraftsUsedThisMonth: number;
+  /** Estimated AI cost this month, in millionths of a US dollar. */
+  aiCostThisMonthMicroUsd: number;
   createdAt: string;
 }
 
@@ -35,6 +37,7 @@ export interface AdminOrganizationDetail {
   seatLimit: number;
   aiDraftLimit: number;
   aiDraftsUsedThisMonth: number;
+  aiCostThisMonthMicroUsd: number;
   stripeCustomerId: string | null;
   stripeSubscriptionId: string | null;
   users: AdminOrgUser[];
@@ -198,20 +201,52 @@ export interface AiSettings {
   aiEnabled: boolean;
   aiProvider: string;
   aiModel: string;
+  /** List price per 1M tokens, in micro-USD ($0.25 = 250000). */
+  aiInputPriceMicroUsdPerMTok: number;
+  aiOutputPriceMicroUsdPerMTok: number;
 }
 
-export async function getAiSettings(accessToken: string): Promise<AiSettings> {
-  const body = (await authedFetch("/admin/settings/ai", accessToken)) as { settings: AiSettings };
-  return body.settings;
+export interface AiUsageThisMonth {
+  drafts: number;
+  costMicroUsd: number;
+  promptTokens: number;
+  completionTokens: number;
 }
 
-export async function updateAiSettings(accessToken: string, changes: Partial<AiSettings>): Promise<AiSettings> {
-  const body = (await authedFetch("/admin/settings/ai", accessToken, {
+export interface AiSettingsResponse {
+  settings: AiSettings;
+  usageThisMonth: AiUsageThisMonth;
+}
+
+export async function getAiSettings(accessToken: string): Promise<AiSettingsResponse> {
+  return (await authedFetch("/admin/settings/ai", accessToken)) as AiSettingsResponse;
+}
+
+export async function updateAiSettings(accessToken: string, changes: Partial<AiSettings>): Promise<AiSettingsResponse> {
+  return (await authedFetch("/admin/settings/ai", accessToken, {
     method: "PATCH",
     body: JSON.stringify(changes)
-  })) as { settings: AiSettings };
-  return body.settings;
+  })) as AiSettingsResponse;
 }
+
+/** Sends one clearly labeled test error to Sentry. `enabled: false` means no SENTRY_DSN is configured on the server. */
+export async function sendSentryTestAlert(accessToken: string): Promise<{ enabled: boolean; eventId?: string; delivered?: boolean }> {
+  return (await authedFetch("/admin/diagnostics/sentry-test", accessToken, { method: "POST" })) as {
+    enabled: boolean;
+    eventId?: string;
+    delivered?: boolean;
+  };
+}
+
+/** "$0.000178" for a fraction of a cent, "$1.2345" otherwise. Cost is stored in millionths of a dollar. */
+export function formatMicroUsd(micro: number): string {
+  const dollars = micro / 1_000_000;
+  return "$" + dollars.toFixed(micro > 0 && micro < 10_000 ? 6 : 4);
+}
+
+/** The admin edits dollars per 1M tokens; the server stores micro-USD integers. */
+export const dollarsToMicro = (dollars: number): number => Math.round(dollars * 1_000_000);
+export const microToDollars = (micro: number): number => micro / 1_000_000;
 
 export interface AdminSupportMessage {
   id: string;

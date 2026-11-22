@@ -284,7 +284,11 @@ model AiUsageEvent {
   succeeded      Boolean
   promptTokens   Int      @default(0)
   completionTokens Int    @default(0)
-  estimatedCostUsdCents Int @default(0)
+  // Estimated cost of this draft in millionths of a US dollar (micro-USD), at
+  // the list prices on PlatformSetting. A draft costs a fraction of a cent, so
+  // whole cents would round every one to 0. "Estimated at list price": the
+  // free tier bills nothing, but this is what it would cost on the paid tier.
+  estimatedCostMicroUsd Int @default(0)
 
   createdAt      DateTime @default(now())
 
@@ -320,6 +324,11 @@ model PlatformSetting {
   aiEnabled  Boolean  @default(true)
   aiProvider String   @default("gemini")
   aiModel    String   @default("gemini-3.1-flash-lite")
+  // List price per 1M tokens, in micro-USD ($0.25 = 250000). Defaults are
+  // Google's published paid-tier rates for gemini-3.1-flash-lite; the admin
+  // edits them when the model changes. Used only to ESTIMATE cost per draft.
+  aiInputPriceMicroUsdPerMTok  Int @default(250000)
+  aiOutputPriceMicroUsdPerMTok Int @default(1500000)
   updatedAt  DateTime @updatedAt
 
   @@map("platform_settings")

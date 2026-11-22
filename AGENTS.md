@@ -48,13 +48,17 @@ stop and ask rather than quietly bending it.
 
 12. **Deleting a user must not delete history.** `Ticket.createdBy` and `Comment.author` are nullable with `onDelete: SetNull`, and the UI renders a null author as "Deleted user". Any new table that references a user either follows that rule or cascades deliberately; never a bare required foreign key to `User`.
 
+13. **Anything that leaves the server as an error report or a log line is scrubbed.** Sentry is initialised in `backend/src/lib/sentry.ts` with every automatic collection (headers, cookies, bodies, user info, local variables, DB query data) switched OFF, and every event passes `scrubEvent`. Report 5xx only through `captureServerError` (called from the central error handler), with the route PATTERN and ids, never a raw URL, email or ticket text. Strings that go to the audit log or Sentry pass `scrubString`. A new third-party SDK needs the same audit of its default data collection before it is added.
+
 ## Frontend rules
 
-13. **Every authenticated API call goes through `fetchWithAuth` (`frontend/src/lib/session.ts`).** It sends the newest stored token, refreshes silently on a 401 (single flight, cross-tab safe) and retries once. Do not call `fetch` with a Bearer header yourself, and do not hand-roll another `authedFetch`. It also sends `Content-Type: application/json` only when there is a body: the server answers 400 to a body-less request that claims JSON, which once broke AI drafts, invite revoke and checkout.
+14. **Every authenticated API call goes through `fetchWithAuth` (`frontend/src/lib/session.ts`).** It sends the newest stored token, refreshes silently on a 401 (single flight, cross-tab safe) and retries once. Do not call `fetch` with a Bearer header yourself, and do not hand-roll another `authedFetch`. It also sends `Content-Type: application/json` only when there is a body: the server answers 400 to a body-less request that claims JSON, which once broke AI drafts, invite revoke and checkout.
 
-14. **Turn a failed call into a sentence with `describeError()` (`frontend/src/lib/errors.ts`)**, so an expired session reads "Your session has expired" instead of the page's generic failure text.
+15. **Turn a failed call into a sentence with `describeError()` (`frontend/src/lib/errors.ts`)**, so an expired session reads "Your session has expired" instead of the page's generic failure text.
 
-15. **Destructive or costly actions ask first** with `<ConfirmDialog>` (`frontend/src/components/ConfirmDialog.tsx`): deleting a user, spending an AI draft.
+16. **Destructive or costly actions ask first** with `<ConfirmDialog>` (`frontend/src/components/ConfirmDialog.tsx`): deleting a user, spending an AI draft.
+
+17. **Browser error reporting strips URLs.** `frontend/src/lib/sentry.ts` removes query strings and fragments from every URL before it is sent, because `/reset-password?token=` and `/accept-invite?token=` are credentials. `<AppErrorBoundary>` wraps the app so a render crash shows a message instead of a blank page.
 
 ## Database changes
 

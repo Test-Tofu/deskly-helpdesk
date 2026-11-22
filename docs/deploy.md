@@ -13,7 +13,8 @@ with a notice and the pipeline stays green.
 3. Create `/opt/deskly/backend/.env` from `backend/.env.example`:
    `NODE_ENV=production`, a real `DATABASE_URL`, four distinct JWT secrets
    (`openssl rand -base64 48` x4), `CORS_ORIGIN=https://<your-vercel-domain>`,
-   `GEMINI_API_KEY`, the three `STRIPE_*` values.
+   `GEMINI_API_KEY`, the three `STRIPE_*` values, and `SENTRY_DSN` (plus
+   `SENTRY_ENVIRONMENT=production`).
 4. First run by hand: `bash scripts/deploy-backend.sh`, then `pm2 startup` and
    `pm2 save` so it survives a reboot.
 5. Put HTTPS in front of port 4000 (Caddy or nginx + certbot). The browser will
@@ -36,6 +37,7 @@ with a notice and the pipeline stays green.
 
 - Import the repo, set **Root Directory** to `frontend`.
 - Environment variable `VITE_API_URL` = your public API URL (`https://api.example.com`).
+- Optional `VITE_SENTRY_DSN` to report browser crashes (a DSN is not secret: it ships in the page).
 - `frontend/vercel.json` already contains the SPA rewrite (every path serves
   `index.html`, so a refresh on `/tickets/abc` loads the app instead of a 404) and
   turns off Vercel's own `main` auto-deploy, so production only ships through CI

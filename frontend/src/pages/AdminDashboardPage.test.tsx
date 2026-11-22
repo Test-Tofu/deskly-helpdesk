@@ -52,6 +52,7 @@ describe("<AdminDashboardPage />", () => {
         seatsUsed: 1,
         aiDraftLimit: 50,
         aiDraftsUsedThisMonth: 10,
+    aiCostThisMonthMicroUsd: 0,
         createdAt: "2026-01-01T00:00:00.000Z"
       }
     ]);
@@ -75,6 +76,7 @@ describe("<AdminDashboardPage />", () => {
         seatsUsed: 1,
         aiDraftLimit: 50,
         aiDraftsUsedThisMonth: 0,
+    aiCostThisMonthMicroUsd: 0,
         createdAt: "2026-01-01T00:00:00.000Z"
       }
     ]);

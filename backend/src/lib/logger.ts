@@ -65,7 +65,27 @@ export function isSensitiveKey(key: string): boolean {
   return SENSITIVE_KEY_PATTERN.test(key.toLowerCase());
 }
 
+/**
+ * Secrets that can appear INSIDE a string, which key-based redaction cannot
+ * see: Prisma error messages print the whole failed query including its data
+ * (so a passwordHash), and a stray header or token can end up in an error text.
+ * Applied to every string that goes to the audit log or to Sentry.
+ */
+export function scrubString(text: string): string {
+  return text
+    // Argon2 hashes contain commas ($m=65536,t=3,p=4$salt$hash), so only whitespace, quotes and braces end one.
+    .replace(/\$argon2[a-z]*\$[^\s"'`}]+/gi, "[redacted-hash]")
+    .replace(/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}/g, "[redacted-jwt]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [redacted]")
+    .replace(/\b(?:sk|rk|whsec)_[A-Za-z0-9_]{8,}/g, "[redacted-key]")
+    .replace(/\bAIza[0-9A-Za-z_-]{20,}/g, "[redacted-key]")
+    .replace(/\b(password|passwordHash|token|secret|apiKey)\b(\s*[:=]\s*)["']?[^\s"',}]+["']?/gi, "$1$2[redacted]");
+}
+
 export function redactSensitive(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") {
+    return scrubString(value);
+  }
   if (depth > 6 || value === null || typeof value !== "object") {
     return value;
   }

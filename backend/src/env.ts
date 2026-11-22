@@ -41,7 +41,16 @@ const envSchema = z.object({
   // docs/decisions.md). Optional for the same reason as the Stripe keys:
   // every other feature runs without it, and POST /tickets/:id/draft
   // answers 503 with a clear message when it is unset.
-  GEMINI_API_KEY: z.string().optional()
+  GEMINI_API_KEY: z.string().optional(),
+
+  // Sentry error alerting (feature 11). Optional like the other third-party
+  // keys: with no DSN nothing is sent and everything else runs. Server errors
+  // are still logged and shown on the admin Errors page either way.
+  SENTRY_DSN: z.string().url().optional(),
+  // Shown in Sentry so staging and production errors do not mix.
+  SENTRY_ENVIRONMENT: z.string().min(1).optional(),
+  // A git sha or version, so an issue can be tied to a deploy.
+  SENTRY_RELEASE: z.string().min(1).optional()
 });
 
 export type Env = z.infer<typeof envSchema>;

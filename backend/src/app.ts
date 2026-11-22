@@ -14,6 +14,7 @@ import { authenticate } from "./middleware/authenticate.js";
 import { recordEvent } from "./lib/auditLog.js";
 import { rawDb } from "./db.js";
 import { redactUrl } from "./lib/logger.js";
+import { captureServerError } from "./lib/sentry.js";
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
@@ -106,6 +107,15 @@ export async function buildApp(): Promise<FastifyInstance> {
         message: `Unhandled error on ${req.method} ${req.url}`,
         organizationId: req.tenantUser?.organizationId ?? null,
         context: { err: error.message, stack: error.stack }
+      });
+      // One place decides what a 5xx is, so it is also the one place that alerts.
+      // Sentry groups repeats into a single issue; sentry.ts throttles the rest.
+      captureServerError(error, {
+        method: req.method,
+        route: req.routeOptions?.url,
+        organizationId: req.tenantUser?.organizationId ?? null,
+        userId: req.tenantUser?.id ?? req.platformAdmin?.id ?? null,
+        actor: req.platformAdmin ? "admin" : req.tenantUser ? "tenant" : undefined
       });
       return reply.code(500).send({ error: "Something went wrong. Please try again." });
     }

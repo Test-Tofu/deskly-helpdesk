@@ -52,6 +52,7 @@ const sampleOrg: admin.AdminOrganizationDetail = {
   seatLimit: 3,
   aiDraftLimit: 50,
   aiDraftsUsedThisMonth: 7,
+    aiCostThisMonthMicroUsd: 0,
   stripeCustomerId: null,
   stripeSubscriptionId: null,
   users: [

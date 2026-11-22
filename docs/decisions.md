@@ -598,10 +598,8 @@ machine, but the app runs on a server); a paid hosted model as the default (the
 brief asks for free or very cheap); a self-hosted open model (needs a GPU host,
 which is neither free nor small).
 
-**Cost recording (honest gap).** Token counts are stored; `estimatedCostUsdCents`
-is left at 0 because the free tier has no price and I did not want to hard-code
-rates I could not verify. When the paid tier is enabled, fill it from the
-provider's published per-token prices.
+**Cost recording.** Done, see #19: every draft stores its token counts and an
+estimated cost at list price.
 
 **Model note (2026-11-22).** `gemini-2.5-flash` was already closed to new
 Google accounts (HTTP 404 "no longer available to new users"), so the default
@@ -756,11 +754,12 @@ in live mode, and load testing.
 
 Honest list, against `brief/features.md` and `brief/definition-of-done.md`:
 
-- **The 5xx alert (feature 11, definition of done 21).** Not built. Errors are
-  logged without secrets and listed on the admin Errors page; every 5xx already
-  goes through one place (the central error handler, which calls
-  `recordEvent`), so adding Sentry or a deduped webhook there is a small change.
-  Cut because I put it last by choice and it needs an external account.
+- **Sentry is built but not yet connected to a Sentry project.** The code, the
+  scrubbing, the throttle and the admin "Send test alert" button are done and
+  tested with the SDK mocked (#19). Real delivery, and the alert email, need a
+  DSN and an alert rule in Sentry, which only the account owner can create. Until
+  then the server logs "Error alerting: disabled (no SENTRY_DSN)" and everything
+  else runs.
 - **Nothing is deployed.** No live URL, so the CI deploy jobs (droplet over SSH,
   then Vercel) have never run; they skip until their secrets exist
   (`docs/deploy.md`). Also note the brief asks for free hosting; a DigitalOcean
@@ -770,8 +769,98 @@ Honest list, against `brief/features.md` and `brief/definition-of-done.md`:
   Stripe in the e2e script; the paid-then-upgraded path is mocked in tests and
   left to the manual browser walk.
 - **Real email.** None; links are shown on screen, as the brief allows.
-- **Recorded cost per draft** (token counts are stored, the price is not).
 - **`GET /admin/me`.** After a reload the admin's email is blank on Settings.
 - **Frontend CSP, httpOnly cookies, least-privilege database role** (see #15).
 - **Browser-level verification.** The UI is covered by component tests and
   checked by eye, not by an automated browser run.
+
+## 19. Error alerting with Sentry, and recorded draft cost
+
+**Sentry (feature 11, definition of done 21).** A 5xx is reported to Sentry from
+the one place that already decides what a 5xx is: the central error handler in
+`app.ts`, through `captureServerError`. A crash of the whole process is reported
+too (and flushed before exit). Browser render crashes are reported from an error
+boundary, which also replaces the blank white page a crash used to cause (that
+happened once: the ticket page threw on a missing array).
+
+- **Why Sentry, and what was ruled out.** It has a free plan, is one dependency,
+  and does the part that is hard to build well: grouping a thousand identical
+  errors into ONE issue and alerting once, which is the brief's "an alert when
+  the server errors, without flooding anyone". Ruled out: a home-made alert (an
+  email or Slack webhook from the error handler) because deduplication, rate
+  limits and a place to read the history would all have to be written and
+  hosted by us; log-based alerting (Loki and Grafana) because it needs more
+  infrastructure than the free hosting allows.
+- **Not flooding.** Two layers. We throttle before sending (one event per
+  distinct error per minute, at most 20 a minute for the process), which also
+  protects the free event quota. Sentry then groups what gets through and its
+  default alert fires once per new issue, not once per event.
+- **What is sent, and what is not.** Sentry v11 collects headers, cookies, request
+  bodies, query strings, user info, database query data and local variables from
+  stack frames BY DEFAULT. Each is switched off explicitly, and every event then
+  passes `scrubEvent` as a second layer. Events carry the route pattern
+  (`/tickets/:id`, never the raw URL), the method, the organization id and the
+  user id. Never an email, a body, a header, a ticket's text or a prompt. Error
+  messages are scrubbed too, because a database error can print the whole failed
+  query (including a password hash).
+- **Browser URLs are credentials here.** `/reset-password?token=` and
+  `/accept-invite?token=` carry secrets, and Sentry records the page URL on every
+  event and in navigation breadcrumbs, so the browser SDK strips every query
+  string and fragment, and drops console and input breadcrumbs.
+- **Tracing is off**, so the OpenTelemetry auto-instrumentation (which needs a
+  preloaded `--import` file under ESM) is not needed. Errors are captured
+  explicitly, which keeps the behavior deterministic and testable.
+- **Optional by design.** No `SENTRY_DSN`, nothing is sent and the app runs the
+  same. The admin Errors page has a "Send test alert" button that says whether
+  Sentry is configured and whether it accepted the event.
+- **Not verified by me:** delivery to a real Sentry project and the alert email.
+
+**Draft cost (feature 4: "record usage and cost").** Each successful draft stores
+its prompt and completion tokens and an **estimated cost**. Stored in
+micro-USD (millionths of a dollar), because a draft costs a fraction of a cent
+and whole cents would round every one to zero. The price per 1M tokens lives on
+`PlatformSetting` and is editable on the admin AI settings page, defaulting to
+Google's published rates for the default model ($0.25 in, $1.50 out per 1M
+tokens): a measured draft (184 in, 88 out) is about $0.00018. It is an
+ESTIMATE at list price: the free tier bills nothing, but the figure is what the
+same usage would cost on the paid tier. The admin sees it per organization (list
+and detail) and as a platform total for the month. A failed draft records no
+cost (its reservation is deleted). Ruled out: storing nothing until the paid tier
+is on (the brief asks for cost now), and hard-coding the rates (they change).
+
+## 20. How AI coding agents were used to build this
+
+The brief says to use agents and to show how, so this is the honest account.
+
+- **The workflow is one human directing one coding agent.** Sam describes a
+  feature or a bug in plain language in Claude Code; the agent reads the code,
+  makes the change, runs the checks, and reports. The product decisions were
+  Sam's (the role model, self-serve signup with in-app Stripe upgrade, free
+  hosting, what to build next); where there were real alternatives the agent
+  stated the trade-offs and Sam chose (decisions #10, #11).
+- **Each task is its own git branch in its own worktree**, so two agent sessions
+  never overwrite each other's files, and finished branches are merged to `main`.
+- **The repo teaches the agent its own rules.** `CLAUDE.md` points at
+  `AGENTS.md`, which holds the non-negotiable rules (tenant scoping, validation,
+  secrets, errors, seats, frontend request handling) and the commands. Three
+  skills encode repeatable procedures: `verify-e2e` (check the running app and
+  report what was and was not checked), `new-tenant-route` (the checklist for a
+  safe route) and `schema-change` (write a migration and prove it matches the
+  schema). Each rule exists because an earlier version of the code got that
+  point wrong; for example rule 8 (check the user in the database every request)
+  and the redaction fix in #15 were found by checking, not assumed.
+- **The checks are the gate, not the agent's confidence.** Tests, lint,
+  typecheck, the end-to-end script against the running API, and CI. Several real
+  bugs were found by running the real thing rather than reading code (the
+  "Bad Request" on AI drafts, the blank ticket page, the redaction bug).
+- **Review by a second agent happened early and was then dropped.** On the first
+  features a separate reviewing agent read the diff cold and found concurrency
+  bugs (the seat-limit and zero-owner races, recorded in #9 and #11). Later, to
+  move faster, Sam asked to skip that and rely on the tests, which is a
+  trade-off: fewer cold reviews, more weight on the automated checks.
+- **What the agent does not do on its own:** push to `main` without the standing
+  instruction, deploy, create third-party accounts or keys, or run anything that
+  needs `sudo`. Keys are put in `.env` files by Sam.
+- **The AI inside the product is not an agent.** The AI draft feature is a single,
+  bounded model call per click, behind quota, with ticket text treated as
+  untrusted. It cannot take actions.

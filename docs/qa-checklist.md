@@ -58,7 +58,7 @@ needs a person in a browser; steps at the end. **Not checked**: said so plainly.
 | 15 | Change limits; the change takes effect | e2e section 9 (seat limit raised, invite then allowed; draft limit lowered, draft then stopped) | E2E |
 | 16 | Suspend and re-enable an organization; suspended users blocked | e2e section 9 (organization suspension and user suspension; the session is refused on the very next request) | E2E + Test |
 | 17 | AI settings (provider, model, on/off) | e2e section 9 (turn off: drafts refused for every org; restore) | E2E. The page itself: **Manual** |
-| 18 | Recent errors and alerts | e2e section 9 (log read, bad level rejected) | E2E. **Alerts: not built** (see below) |
+| 18 | Recent errors and alerts | e2e section 9 (log read, bad level rejected, the test-alert endpoint) | E2E. Alert delivery needs a DSN (see item 21) |
 
 Also on the admin side, beyond the list: suspend/resume and delete a user,
 cancel a pending invite, change roles, set a plan, search users, read and
@@ -71,7 +71,7 @@ resolve "contact Deskly" messages. All are in e2e section 9 and in
 |---|---|---|
 | 19 | One documented command runs it; tests pass | `AGENTS.md` "Running this locally"; the exact test counts of the recorded run are in the verification report |
 | 20 | CI on push; deploy only after green | `.github/workflows/ci.yml` runs lint, typecheck, tests and the frontend build, and gates two deploy jobs on both passing. **The deploy jobs have never run**: no droplet or Vercel project exists yet, so they skip with a notice. **Not checked** |
-| 21 | A server error is logged without secrets and sends **one alert, not a flood** | Logging without secrets: **checked** (`redaction.test.ts`, `security.test.ts`). The alert: **not built** (Sentry or an equivalent is the last open feature) |
+| 21 | A server error is logged without secrets and sends **one alert, not a flood** | Built with Sentry. Checked: a 500 is reported exactly once with route pattern, method and ids, never with bodies, headers, emails or ticket text (`errorAlerts.test.ts`, `sentry.test.ts`); a 4xx never alerts; repeats are throttled (1 per error per minute, 20 per minute overall) and Sentry groups the rest into one issue; logging without secrets (`redaction.test.ts`, `security.test.ts`). The admin Errors page has a "Send test alert" button. **Not checked by me**: delivery to a real Sentry project and the alert email, because that needs your DSN and your alert rule |
 | 22 | Notes explain decisions and how each item was checked | `docs/decisions.md`, this file, `docs/verification-report.md` |
 | 23 | Tech stack choices and what was ruled out | `docs/decisions.md` (each section lists what was ruled out) |
 | 24 | A diagram of how everything interacts | `docs/architecture.md` (system, sign-in, organization scoping, AI draft, Stripe webhook, admin panel) |
@@ -99,7 +99,7 @@ All repeatable. Automated in `backend/test/integration/security.test.ts`,
   card and `stripe listen`. Mocked at the SDK boundary in `billing.test.ts`;
   never run end to end by the verification script.
 - **The live URL, the CI pipeline run, and the deploy.** Nothing is deployed.
-- **The 5xx alert.** Not built. Errors are logged and shown on the admin Errors page.
+- **Delivery to a real Sentry project, and the alert email.** The code path is tested with the SDK mocked; a real send needs a DSN. Use the admin Errors page "Send test alert" button once the key is set.
 - **Real email.** None is wired up; invite and reset links are shown on screen
   (allowed by the brief).
 - **Anything in a real browser.** UI behavior is covered by Testing Library

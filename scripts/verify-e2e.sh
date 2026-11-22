@@ -388,6 +388,11 @@ if [ "$CODE" = "200" ] && [ -n "$ADMIN_TOKEN" ]; then
   check "  ...sees its 3 users" "3" "$(jsonLength ".organization.users")"
   check "  ...and recent activity" "true" "$([ "$(jsonLength ".recentActivity")" -gt 0 ] && echo true || echo false)"
   check "  ...with its billing state" "ACTIVE" "$(jsonField ".organization.subscriptionStatus")"
+  if [ "$AI_CODE" = "200" ]; then
+    check "  ...and the estimated AI cost of its draft is recorded (brief feature 4: usage and cost)" "true" "$([ "$(jsonField ".organization.aiCostThisMonthMicroUsd")" -gt 0 ] && echo true || echo false)"
+  else
+    skip "AI cost recording (needs a working AI key)"
+  fi
 
   # Limits take effect (DoD 15)
   CODE=$(req PATCH "/admin/organizations/$ORG_A_ID/limits" '{"seatLimit":10}' "$ADMIN_TOKEN")
@@ -477,6 +482,10 @@ if [ "$CODE" = "200" ] && [ -n "$ADMIN_TOKEN" ]; then
   CODE=$(req GET /admin/settings/ai "" "$ADMIN_TOKEN")
   check "admin reads the AI settings" "200" "$CODE"
   ORIG_ENABLED=$(jsonField ".settings.aiEnabled")
+  check "  ...with the list prices used for cost estimates" "true" "$([ "$(jsonField ".settings.aiInputPriceMicroUsdPerMTok")" -gt 0 ] && [ "$(jsonField ".settings.aiOutputPriceMicroUsdPerMTok")" -gt 0 ] && echo true || echo false)"
+  if [ "$AI_CODE" = "200" ]; then
+    check "  ...and this month's platform-wide usage and cost" "true" "$([ "$(jsonField ".usageThisMonth.drafts")" -ge 1 ] && [ "$(jsonField ".usageThisMonth.costMicroUsd")" -gt 0 ] && echo true || echo false)"
+  fi
   CODE=$(req PATCH /admin/settings/ai '{"aiEnabled":false}' "$ADMIN_TOKEN")
   check "admin turns AI drafts off" "200" "$CODE"
   CODE=$(req POST "/tickets/$TICKET_A_ID/draft" "" "$ACCESS_A")
@@ -494,6 +503,19 @@ if [ "$CODE" = "200" ] && [ -n "$ADMIN_TOKEN" ]; then
   check "admin searches users across organizations" "200" "$CODE"
   check "  ...and finds the users" "true" "$([ "$(jsonLength ".users")" -gt 0 ] && echo true || echo false)"
   check "  ...and the response includes no password hash" "false" "$(grep -qE 'passwordHash|argon2' "$BODY_FILE" && echo true || echo false)"
+
+  # Error alerting (feature 11). The 5xx -> Sentry wiring is proven by integration
+  # tests with the SDK mocked; this proves the admin's "Send test alert" path
+  # and, when a DSN is configured on the server, real delivery to Sentry.
+  CODE=$(req POST /admin/diagnostics/sentry-test "" "$ADMIN_TOKEN")
+  check "admin's Send test alert answers" "200" "$CODE"
+  SENTRY_ENABLED=$(jsonField ".enabled")
+  checkAny "  ...and says whether Sentry is configured on this server" "true false" "$SENTRY_ENABLED"
+  if [ "$SENTRY_ENABLED" = "true" ]; then
+    check "  ...and Sentry accepted the test event (delivery confirmed)" "true" "$(jsonField ".delivered")"
+  else
+    skip "Sentry delivery: no SENTRY_DSN on this server (set it in backend/.env to exercise a real send)"
+  fi
 
   CODE=$(req GET /admin/support-messages "" "$ADMIN_TOKEN")
   check "admin reads the contact-Deskly messages" "200" "$CODE"
@@ -533,7 +555,9 @@ NOT checked by this script (see docs/qa-checklist.md for how each is covered or 
   - A downgrade of a Stripe-backed subscription (same reason).
   - The quality of an AI draft (only that one is produced, counted, limited, and isolated per organization).
   - Real email delivery (none is wired up: links are shown on screen, as the brief allows).
-  - The 5xx alert (definition of done 21): not built yet. Errors are logged and visible on the admin Errors page only.
+  - A real 5xx reaching Sentry. The wiring (a 500 is reported once, a 4xx never is, secrets scrubbed) is proven by integration
+    tests with the SDK mocked. This script sends a real test event only when the server has a SENTRY_DSN.
+  - That an alert email arrives. That depends on your Sentry alert rule, which lives in Sentry, not here.
   - The live URL, the CI pipeline run, and the deploy: not set up yet.
   - Load, and token refresh after 15 minutes of real time (covered by unit tests with mocked time).
 NOTCHECKED
