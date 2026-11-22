@@ -13,6 +13,7 @@ import { registerSupportRoutes } from "./support/routes.js";
 import { authenticate } from "./middleware/authenticate.js";
 import { recordEvent } from "./lib/auditLog.js";
 import { rawDb } from "./db.js";
+import { redactUrl } from "./lib/logger.js";
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
@@ -25,6 +26,13 @@ export async function buildApp(): Promise<FastifyInstance> {
         ? false
         : {
             level: env.NODE_ENV === "production" ? "info" : "debug",
+            // Log what is needed to debug a request, and never a secret that
+            // rides in the URL (invite tokens). No headers, no body.
+            serializers: {
+              req(req: { method?: string; url?: string; hostname?: string; remoteAddress?: string }) {
+                return { method: req.method, url: redactUrl(req.url ?? ""), hostname: req.hostname, remoteAddress: req.remoteAddress };
+              }
+            },
             redact: {
               paths: [
                 "req.headers.authorization",

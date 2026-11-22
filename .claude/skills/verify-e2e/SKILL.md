@@ -1,49 +1,45 @@
 ---
 name: verify-e2e
-description: Run the repeatable end-to-end QA pass against the running Deskly backend (docs/qa-checklist.md), reporting pass/fail per item instead of re-deriving a QA plan from scratch each time.
+description: Run the repeatable end-to-end QA pass against the running Deskly backend (docs/qa-checklist.md) and report what passed, what failed, and what was not checked, instead of re-deriving a QA plan from scratch each time.
 ---
 
 # Verify Deskly end to end
 
-This is feature 9 ("a documented and repeatable way to check the running
-app end to end") made executable instead of just written down.
+This is feature 9 ("a documented and repeatable way to check the running app end
+to end; show what you checked and what you did not") made executable.
 
 ## Steps
 
-1. Make sure the stack is actually running — do not assume it is:
+1. Make sure the stack is actually running, do not assume it is:
    ```bash
-   docker compose ps          # postgres should be healthy
-   curl -s http://localhost:4000/health  # should return {"status":"ok"}
+   docker compose ps                          # postgres should be healthy
+   curl -s http://localhost:4000/health       # {"status":"ok"}
    ```
-   If either is down, start it (`npm run dev:db`, then
-   `npm run --workspace backend prisma:migrate` if this is a fresh
-   database, then `npm run dev:backend`) before continuing.
+   If something is down: `npm run dev:db`, `npm run --workspace backend prisma:migrate:deploy`,
+   `npm run --workspace backend prisma:seed` (creates the demo data and the platform admin), then `npm run dev:backend`.
+   Prefer a development or test database: the run creates real, timestamped organizations.
 
 2. Run the automated half:
    ```bash
    npm run verify:e2e
    ```
-   This runs `scripts/verify-e2e.sh`, which exercises signup, tenant
-   isolation, password reset, and admin-login separation against the live
-   API and prints a pass/fail line per check. It creates real data (timestamped
-   emails, so reruns don't collide) — do not run it against a database you
-   care about keeping clean; the seeded demo data from `prisma:seed` is left
-   alone.
+   About two minutes: it paces itself under the login rate limit and waits one
+   minute before the lockout check. It covers sign-up and sessions, password
+   reset and change, tickets and isolation, invites and seats, AI drafts,
+   billing gating, contact-Deskly, the security checks (headers, CORS,
+   validation, safe errors), the whole admin panel, and brute-force lockout.
+   It ends with `N passed, M failed, K skipped` and a "NOT checked" list.
 
-3. Open `docs/qa-checklist.md` and walk every item the script does NOT
-   cover (marked `[manual]` or "not yet built"). For anything not yet
-   built, confirm it's listed under `docs/decisions.md` §4 ("what was cut")
-   rather than silently missing.
+3. Walk what the script cannot: the manual browser walk at the end of
+   `docs/qa-checklist.md` (real Stripe payment, the UI, silent refresh after
+   15 minutes). Say plainly which of those you did and did not do.
 
-4. Report back in this shape, not a wall of prose:
-   - `N passed, M failed` from the script's own summary line.
-   - Which checklist items are still manual-only and whether you walked
-     them this pass.
-   - Any checklist item that is stale (references a route/field that no
-     longer exists) — fix `docs/qa-checklist.md` in the same change that
-     fixes the drift, don't just note it.
+4. Report in this shape, not a wall of prose:
+   - The script's own summary line, and any `[FAIL]` lines verbatim.
+   - Which manual items you walked, which you did not.
+   - Anything in `docs/qa-checklist.md` that is stale (names a route or field that no longer exists). Fix it in the same change.
 
-5. If you added a new route or feature since the last run, add its
-   checklist item AND its `scripts/verify-e2e.sh` check in the same
-   commit — this skill and the checklist are supposed to grow with the
-   feature list, not lag behind it.
+5. If you added a route or feature since the last run, add its check to
+   `scripts/verify-e2e.sh` and its row to the checklist in the same commit. The
+   script and the checklist are meant to grow with the feature list, not lag behind it.
+   To record a run, update `docs/verification-report.md` with the real output.

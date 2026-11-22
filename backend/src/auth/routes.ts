@@ -9,7 +9,7 @@ import {
 import { isLockedOut, recordFailedAttempt, clearLockout, remainingLockoutSeconds } from "./lockout.js";
 import {
   signupSchema,
-  loginSchema,
+  loginRequestSchema,
   refreshSchema,
   requestPasswordResetSchema,
   confirmPasswordResetSchema,
@@ -93,13 +93,11 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     "/auth/login",
     authRouteRateLimit(10),
     async (req, reply) => {
-      const body = req.body as { email?: string; password?: string; organizationSlug?: string };
-      const parsed = loginSchema.safeParse({ email: body.email, password: body.password });
+      const parsed = loginRequestSchema.safeParse(req.body);
       if (!parsed.success) {
         return reply.code(400).send({ error: "Invalid input" });
       }
-      const { email, password } = parsed.data;
-      const organizationSlug = body.organizationSlug?.trim().toLowerCase();
+      const { email, password, organizationSlug } = parsed.data;
 
       const candidates = await rawDb.user.findMany({
         where: {

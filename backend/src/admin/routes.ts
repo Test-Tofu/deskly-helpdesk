@@ -3,6 +3,7 @@ import { z } from "zod";
 import { rawDb } from "../db.js";
 import { authenticateAdmin } from "../middleware/authenticateAdmin.js";
 import { recordEvent } from "../lib/auditLog.js";
+import { idParamSchema } from "../lib/params.js";
 import { countedDraftsWhere } from "../ai/usage.js";
 import { createInvite, withOrgLock } from "../invites/service.js";
 import { env } from "../env.js";
@@ -63,7 +64,11 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
 
   // DoD #14: open one organization, see its users and recent activity.
   app.get("/admin/organizations/:id", async (req, reply) => {
-    const { id } = req.params as { id: string };
+    const idParams = idParamSchema.safeParse(req.params);
+    if (!idParams.success) {
+      return reply.code(404).send({ error: "Not found" });
+    }
+    const { id } = idParams.data;
     const org = await rawDb.organization.findUnique({
       where: { id },
       include: { users: { select: { id: true, email: true, role: true, suspended: true, createdAt: true, lockedUntil: true } } }
@@ -88,7 +93,11 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
     aiDraftLimit: z.number().int().nonnegative().max(1_000_000).optional()
   });
   app.patch("/admin/organizations/:id/limits", async (req, reply) => {
-    const { id } = req.params as { id: string };
+    const idParams = idParamSchema.safeParse(req.params);
+    if (!idParams.success) {
+      return reply.code(404).send({ error: "Not found" });
+    }
+    const { id } = idParams.data;
     const parsed = updateLimitsSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "Invalid input", details: parsed.error.flatten().fieldErrors });
@@ -109,7 +118,11 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
   // DoD #16: suspend and re-enable an organization.
   const suspendSchema = z.object({ suspended: z.boolean() });
   app.patch("/admin/organizations/:id/suspension", async (req, reply) => {
-    const { id } = req.params as { id: string };
+    const idParams = idParamSchema.safeParse(req.params);
+    if (!idParams.success) {
+      return reply.code(404).send({ error: "Not found" });
+    }
+    const { id } = idParams.data;
     const parsed = suspendSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "Invalid input" });
@@ -139,7 +152,11 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
   // docs/decisions.md.
   const changeRoleSchema = z.object({ role: z.enum(["OWNER", "AGENT"]) });
   app.patch("/admin/organizations/:id/users/:userId/role", async (req, reply) => {
-    const { id, userId } = req.params as { id: string; userId: string };
+    const roleParams = z.object({ id: uuid, userId: uuid }).safeParse(req.params);
+    if (!roleParams.success) {
+      return reply.code(400).send({ error: "Invalid input" });
+    }
+    const { id, userId } = roleParams.data;
     const parsed = changeRoleSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "Invalid input", details: parsed.error.flatten().fieldErrors });
@@ -294,7 +311,11 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
     role: z.enum(["OWNER", "AGENT"])
   });
   app.post("/admin/organizations/:id/invites", async (req, reply) => {
-    const { id } = req.params as { id: string };
+    const idParams = idParamSchema.safeParse(req.params);
+    if (!idParams.success) {
+      return reply.code(404).send({ error: "Not found" });
+    }
+    const { id } = idParams.data;
     const parsed = adminCreateInviteSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "Invalid input", details: parsed.error.flatten().fieldErrors });
@@ -339,7 +360,11 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.get("/admin/organizations/:id/invites", async (req, reply) => {
-    const { id } = req.params as { id: string };
+    const idParams = idParamSchema.safeParse(req.params);
+    if (!idParams.success) {
+      return reply.code(404).send({ error: "Not found" });
+    }
+    const { id } = idParams.data;
     const invites = await rawDb.invite.findMany({
       where: { organizationId: id, acceptedAt: null },
       orderBy: { createdAt: "desc" }
@@ -397,7 +422,11 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
     subscriptionStatus: z.enum(["ACTIVE", "PAST_DUE", "CANCELED"]).optional()
   });
   app.patch("/admin/organizations/:id/plan", async (req, reply) => {
-    const { id } = req.params as { id: string };
+    const idParams = idParamSchema.safeParse(req.params);
+    if (!idParams.success) {
+      return reply.code(404).send({ error: "Not found" });
+    }
+    const { id } = idParams.data;
     const parsed = setPlanSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "Invalid input", details: parsed.error.flatten().fieldErrors });

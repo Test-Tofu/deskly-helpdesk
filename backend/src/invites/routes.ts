@@ -7,6 +7,7 @@ import { withOrgLock, countSeatsInUse, createInvite, type InviteSummary } from "
 import { hashOpaqueToken, hashPassword } from "../auth/password.js";
 import { signTenantAccessToken, signTenantRefreshToken } from "../auth/jwt.js";
 import { recordEvent } from "../lib/auditLog.js";
+import { idParamSchema, tokenParamSchema } from "../lib/params.js";
 import { authRouteRateLimit } from "../lib/rateLimit.js";
 import { env } from "../env.js";
 
@@ -32,7 +33,11 @@ type AcceptInviteOutcome =
 export async function registerInviteRoutes(app: FastifyInstance): Promise<void> {
   // --- Public: look up an invite by token, and accept it. -----------------
   app.get("/invites/by-token/:token", async (req, reply) => {
-    const { token } = req.params as { token: string };
+    const tokenParams = tokenParamSchema.safeParse(req.params);
+    if (!tokenParams.success) {
+      return reply.code(404).send({ error: "Invite not found" });
+    }
+    const { token } = tokenParams.data;
     const invite = await rawDb.invite.findUnique({
       where: { tokenHash: hashOpaqueToken(token) },
       include: { organization: { select: { name: true } } }
@@ -208,7 +213,11 @@ export async function registerInviteRoutes(app: FastifyInstance): Promise<void> 
     });
 
     scoped.delete("/invites/:id", async (req, reply) => {
-      const { id } = req.params as { id: string };
+      const idParams = idParamSchema.safeParse(req.params);
+      if (!idParams.success) {
+        return reply.code(404).send({ error: "Not found" });
+      }
+      const { id } = idParams.data;
       const { organizationId } = req.tenantUser!;
       const db = forOrg(organizationId);
 

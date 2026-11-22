@@ -3,6 +3,7 @@ import { forOrg, findOwnedOrNull, rawDb } from "../db.js";
 import { authenticate } from "../middleware/authenticate.js";
 import { createTicketSchema, updateTicketSchema, listTicketsQuerySchema, createCommentSchema } from "./schemas.js";
 import { recordEvent } from "../lib/auditLog.js";
+import { idParamSchema } from "../lib/params.js";
 import type { Ticket } from "@prisma/client";
 
 const USER_SUMMARY_SELECT = { id: true, email: true, role: true } as const;
@@ -110,7 +111,11 @@ export async function registerTicketRoutes(app: FastifyInstance): Promise<void> 
 
   // --- Detail (+ comments) --------------------------------------------------
   app.get("/tickets/:id", async (req, reply) => {
-    const { id } = req.params as { id: string };
+    const idParams = idParamSchema.safeParse(req.params);
+    if (!idParams.success) {
+      return reply.code(404).send({ error: "Not found" });
+    }
+    const { id } = idParams.data;
     const { organizationId } = req.tenantUser!;
     const db = forOrg(organizationId);
 
@@ -135,7 +140,11 @@ export async function registerTicketRoutes(app: FastifyInstance): Promise<void> 
 
   // --- Update ---------------------------------------------------------------
   app.patch("/tickets/:id", async (req, reply) => {
-    const { id } = req.params as { id: string };
+    const idParams = idParamSchema.safeParse(req.params);
+    if (!idParams.success) {
+      return reply.code(404).send({ error: "Not found" });
+    }
+    const { id } = idParams.data;
     const parsed = updateTicketSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "Invalid input", details: parsed.error.flatten().fieldErrors });
@@ -178,7 +187,11 @@ export async function registerTicketRoutes(app: FastifyInstance): Promise<void> 
 
   // --- Comments --------------------------------------------------------------
   app.post("/tickets/:id/comments", async (req, reply) => {
-    const { id } = req.params as { id: string };
+    const idParams = idParamSchema.safeParse(req.params);
+    if (!idParams.success) {
+      return reply.code(404).send({ error: "Not found" });
+    }
+    const { id } = idParams.data;
     const parsed = createCommentSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "Invalid input", details: parsed.error.flatten().fieldErrors });

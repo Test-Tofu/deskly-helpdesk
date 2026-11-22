@@ -228,6 +228,12 @@ read as Jira-like, not the drag interaction.
 
 ## 9. Invites: token-based, seat-enforced, OWNER can grant ADMIN, ADMIN cannot
 
+> **Updated 2026-11-22 (see #16).** Two parts of this section no longer hold:
+> there is no org-scoped ADMIN role (an owner invites AGENTS only, see #11), and
+> **pending invites no longer count as seats**; a seat is an active user.
+> The reasoning below about counting pending invites is kept because it explains
+> the race that the new accept-time check still has to prevent.
+
 Feature list item 3 ("owners and admins can invite people to their
 organization"), gated by `Organization.seatLimit` (feature 5's "3 seats"
 free / "25 seats" pro). A few choices worth explaining:
@@ -449,6 +455,10 @@ both in `backend/src/admin/routes.ts` (cross-org by design, `rawDb`):
 
 ## 12. What was cut this round
 
+> **Superseded by #18.** This list is from an earlier round. The Settings page, the
+> Vercel rewrite, the signup page, AI drafts and the admin pages it lists as cut
+> have since been built; #18 is the current, honest list of what is not done.
+
 Scope for this pass: Docker Postgres, JWT auth (signup/login/refresh/logout/
 password reset), multitenancy enforcement at the data layer, platform admin
 login + a working subset of the admin panel (list orgs, view one org,
@@ -561,6 +571,38 @@ Setup: `docs/deploy.md`.
 **Still open:** Sentry (or equivalent) 5xx alerting, real email delivery,
 httpOnly-cookie tokens.
 
+**Why Google Gemini (the reasons, each one checked, not assumed).**
+1. **Free to start, no card.** A Google AI Studio key costs nothing and needs no
+   payment method, which matches the brief ("free hosting... please do not spend
+   money") and means a reviewer can run the AI path without our billing details.
+2. **Cheap by construction when it is not free.** A draft here is tiny: measured
+   at 184 prompt tokens and 88 completion tokens for a realistic ticket, and the
+   output is capped at 400 tokens. A "lite" model is enough for a short, polite
+   reply, so the paid tier would cost a fraction of a cent per draft. Every call
+   records its token counts (`AiUsageEvent`), so the real cost is measurable
+   rather than guessed.
+3. **Fast enough for a button click.** Measured 1.6 to 4.4 seconds per draft.
+4. **One plain HTTPS call, no SDK.** Fewer dependencies and a smaller supply-chain
+   surface; the whole provider is about 90 lines and tested with a mocked `fetch`.
+5. **Not locked in.** The provider sits behind an `AiProvider` interface and the
+   platform admin picks provider and model in the admin panel, so moving to a
+   paid model, or to another vendor, is a settings change plus one small class.
+
+What it costs us, stated plainly: the free tier may use prompts for training and
+is rate limited, and Google retires model names without notice (the first
+default stopped working for new keys, below). That is acceptable for demo data
+and not for real customer tickets: move to the paid tier first.
+
+**Ruled out for the AI.** Local Claude Code (works only on the developer's
+machine, but the app runs on a server); a paid hosted model as the default (the
+brief asks for free or very cheap); a self-hosted open model (needs a GPU host,
+which is neither free nor small).
+
+**Cost recording (honest gap).** Token counts are stored; `estimatedCostUsdCents`
+is left at 0 because the free tier has no price and I did not want to hard-code
+rates I could not verify. When the paid tier is enabled, fill it from the
+provider's published per-token prices.
+
 **Model note (2026-11-22).** `gemini-2.5-flash` was already closed to new
 Google accounts (HTTP 404 "no longer available to new users"), so the default
 is `gemini-3.1-flash-lite`, checked live against a fresh free-tier key.
@@ -599,3 +641,137 @@ server because that would loosen parsing for every route, including the
 security-sensitive ones. Also: the Gemini provider retries Google's transient
 500/502/503/504 up to 3 attempts (0.8s, 1.6s pauses) but never a 429, a
 timeout or a network error.
+
+
+## 15. Security review (feature 7), with what was found and fixed
+
+I checked each part of feature 7 against the code and against the running app,
+and wrote the checks as tests so they stay true
+(`backend/test/integration/security.test.ts`, `backend/test/unit/redaction.test.ts`,
+and section 8 of `scripts/verify-e2e.sh`).
+
+- **Input validation.** Every body and query already went through zod. URL ids and
+  the login body were only type-cast (not injectable, since queries are
+  parameterized, but not validated). **Fixed:** `lib/params.ts`, every `:id` is a
+  uuid (a bad one is a 404), login validates its whole body, the admin
+  `/users` and `/errors` queries are validated. Mass assignment is covered by a test.
+- **Secrets out of the code and the logs.** `.env` is gitignored; secrets are
+  read through a validated `env.ts`; passwords and tokens are stored hashed.
+  Two real leaks **found and fixed**: (1) `redactSensitive()` lowercased each key
+  but compared it to camelCase names, so `passwordHash`, `accessToken` and
+  `refreshToken` were never redacted in the audit log. It is now a
+  case-insensitive substring match; (2) the HTTP request log would have recorded
+  the invite token because it rides in the URL path (`/invites/by-token/<token>`);
+  request URLs are now masked before logging. Provider errors are logged by
+  status only, and prompts and ticket text are never logged.
+- **Headers and CORS.** Helmet defaults plus a deny-everything CSP (the API
+  serves only JSON), no `X-Powered-By`; CORS allows only the configured
+  origin(s); a global and a stricter per-route rate limit. The static frontend
+  on Vercel now sends `nosniff`, `X-Frame-Options: DENY` and a referrer policy
+  (`frontend/vercel.json`). **Gap:** no Content-Security-Policy on the frontend,
+  because its `connect-src` must name the API origin, which is not known until
+  deployment.
+- **Safe errors.** One central handler: 5xx are generic, detail goes to the
+  audit log. Unknown email and wrong password are indistinguishable by message
+  and timing (decoy hash).
+- **Least privilege.** Owner versus agent enforced on the server. Tenant and
+  platform-admin auth are separate systems (own table, secret and `typ`). **Fixed:**
+  the role used for authorization is now read from the database on every
+  request, not from the token, so a demotion, suspension or deletion by the
+  platform admin applies on the very next request instead of up to 15 minutes later.
+  **Gap:** the app connects to Postgres as the database owner. A least-privilege
+  deployment would use a role with only SELECT/INSERT/UPDATE/DELETE and a
+  separate migration role; I did not set that up because it is environment
+  specific. Stripe: use a restricted key in production.
+- **Known trade-offs, not fixed.** Tokens are in `localStorage` (decision #4,
+  upgrade path is httpOnly cookies). The login 409 "this email belongs to more
+  than one organization" is returned before the password is checked, so it
+  confirms an email exists in those organizations (it exists because a second
+  signup must stay separate, definition of done 10; a stricter version would
+  verify the password against every candidate first).
+
+## 16. Admin user controls, and a seat is an active user
+
+**Suspend and delete users.** The platform admin can suspend, resume and delete
+any user, the way it can suspend an organization. Suspension is enforced where
+organization suspension is: at login (only after the password is correct, so it
+never confirms an account exists), at refresh, and on every API call
+(`authenticate`). It also revokes the user's refresh tokens. Delete is a real
+delete, and it keeps the organization's history: `Ticket.createdBy` and
+`Comment.author` became nullable with `ON DELETE SET NULL`, and the UI shows
+"Deleted user". Ruled out: soft-delete (a tombstone row) because every query,
+seat count and list would then need a `deletedAt` filter, which is easy to
+forget; and blocking deletion of anyone who wrote a ticket, which would make
+deletion useless. The only guard is the existing one: an organization's only
+owner cannot be deleted, enforced under `withOrgLock` like role changes.
+The admin can also cancel a pending invite.
+
+**Seats.** The old rule counted pending invites, so an organization with 2 users
+and 1 pending invite on a 3-seat plan looked full and an admin could not add a
+user. A seat is now an **active user**. The limit is still never exceeded
+because it is enforced where a seat is actually taken: invite creation refuses
+when active users are already at the limit, and acceptance re-checks under the
+per-organization lock, so several pending invites racing for the last seat
+produce exactly one acceptance (tested). Trade-off, accepted: an owner can send
+more invites than there are seats, and the surplus ones fail when accepted.
+
+**Draft confirmation.** "Draft reply with AI" now asks first, because each
+draft spends one of the organization's monthly drafts and sends the ticket's
+text to the AI provider. The dialog shows the usage so far.
+
+## 17. What I would do with more funding and resources
+
+*If I had more funding and resources, I would create a separate Docker
+container with its own database for each organization, for safer separation of
+data.*
+
+Today every organization shares one Postgres database, and isolation is
+enforced in code: `forOrg(organizationId)` injects the organization filter into
+every query, `findOwnedOrNull` re-checks ownership of any id from a request,
+and the tests and the e2e script try to break it. That is strong, but it is a
+software guarantee, and one missed filter in one new query would break it. A
+database per organization makes the guarantee structural: a bug cannot read
+another organization's rows because they are not in the same database. It also
+gives per-customer backup and restore, per-customer data residency, and a clean
+"delete this customer" (drop the database).
+
+Why I did not do it here: it multiplies the operational work (provisioning a
+container on signup, a connection pool per tenant, running every migration N
+times and handling partial failure, backups per database, monitoring), and the
+brief asks for free hosting. A single shared Postgres on a free tier is what
+fits, so the isolation is enforced and tested at the application layer instead.
+
+Cheaper stepping stones I would take before that: Postgres **row-level security**
+with the organization id set per connection (the database then refuses a
+cross-tenant read even if application code forgets the filter), a **least-privilege
+database role** for the app, and **schema per tenant** for larger customers.
+
+Other things I would do with more time or money: real email delivery
+(invites and resets are shown on screen today), httpOnly-cookie sessions,
+the paid AI tier plus recorded per-draft cost, a Content-Security-Policy on the
+frontend, a staging environment with Stripe in test mode and the production one
+in live mode, and load testing.
+
+## 18. What is not done
+
+Honest list, against `brief/features.md` and `brief/definition-of-done.md`:
+
+- **The 5xx alert (feature 11, definition of done 21).** Not built. Errors are
+  logged without secrets and listed on the admin Errors page; every 5xx already
+  goes through one place (the central error handler, which calls
+  `recordEvent`), so adding Sentry or a deduped webhook there is a small change.
+  Cut because I put it last by choice and it needs an external account.
+- **Nothing is deployed.** No live URL, so the CI deploy jobs (droplet over SSH,
+  then Vercel) have never run; they skip until their secrets exist
+  (`docs/deploy.md`). Also note the brief asks for free hosting; a DigitalOcean
+  droplet is paid, which is a compromise to tell the reviewer about.
+- **A real Stripe upgrade has not been run end to end by automation.** Checkout
+  session creation and webhook signature rejection are checked against real
+  Stripe in the e2e script; the paid-then-upgraded path is mocked in tests and
+  left to the manual browser walk.
+- **Real email.** None; links are shown on screen, as the brief allows.
+- **Recorded cost per draft** (token counts are stored, the price is not).
+- **`GET /admin/me`.** After a reload the admin's email is blank on Settings.
+- **Frontend CSP, httpOnly cookies, least-privilege database role** (see #15).
+- **Browser-level verification.** The UI is covered by component tests and
+  checked by eye, not by an automated browser run.

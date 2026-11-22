@@ -1,28 +1,45 @@
 #!/usr/bin/env bash
-# Automated half of docs/qa-checklist.md. Run against a live backend
-# (default http://localhost:4000, override with BASE_URL) with a FRESH
-# database — it creates real accounts and will fail confusingly against
-# leftover data from a previous run. Requires: curl, node (no jq — JSON
-# fields are pulled with `node -e`, since node is already a hard
-# dependency of this project and jq frequently isn't installed).
+# Repeatable end-to-end check of the RUNNING app (brief feature 9, definition of
+# done #22). It drives the live HTTP API with curl and prints one pass/fail line
+# per check, then a list of what it does NOT check. Mapping of each section to
+# the definition of done: docs/qa-checklist.md.
+#
+# Requires: bash, curl, node (no jq: JSON is read with `node -e`).
 #
 # Usage:
 #   npm run dev:db && npm run --workspace backend prisma:migrate
-#   npm run dev:backend &          # separate terminal, or background it
+#   npm run --workspace backend prisma:seed     # creates the admin login used below
+#   npm run dev:backend                         # separate terminal
 #   npm run verify:e2e
-set -euo pipefail
+#
+# Environment (all optional):
+#   BASE_URL        API under test                       (default http://localhost:4000)
+#   ADMIN_EMAIL     platform admin login                 (default: the seed admin)
+#   ADMIN_PASSWORD  platform admin password              (default: the seed admin)
+#   ALLOWED_ORIGIN  the one origin CORS must allow       (default http://localhost:5173)
+#
+# It creates real organizations and users (unique, timestamped emails, so reruns
+# do not collide). Run it against a development or test database, never one you
+# care about. Takes about two minutes: it paces itself under the login rate
+# limit (10 per minute) and waits out one minute before the lockout check.
+set -uo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:4000}"
-# Matches prisma/seed.ts's defaults — override if your target environment
-# seeded a different platform admin. The admin-authority section below is
-# SKIPPED (not failed) if these credentials don't work, so this script
-# still runs clean against an environment with no seeded admin at all.
 ADMIN_EMAIL="${ADMIN_EMAIL:-admin@deskly.dev}"
 ADMIN_PASSWORD="${ADMIN_PASSWORD:-DesklyAdminDemo!2024}"
+ALLOWED_ORIGIN="${ALLOWED_ORIGIN:-http://localhost:5173}"
+
 PASS=0
 FAIL=0
+SKIP=0
 BODY_FILE="$(mktemp)"
-trap 'rm -f "$BODY_FILE"' EXIT
+HDR_FILE="$(mktemp)"
+trap 'rm -f "$BODY_FILE" "$HDR_FILE"' EXIT
+
+PW="Correct-Horse-9-Battery"
+NEWPW="A-New-Passw0rd-123"
+
+# ---- helpers -----------------------------------------------------------------
 
 check() {
   local desc="$1" expected="$2" actual="$3"
@@ -35,215 +52,489 @@ check() {
   fi
 }
 
+# checkAny "desc" "200 503" ACTUAL  - passes when ACTUAL is any of the listed values
+checkAny() {
+  local desc="$1" allowed="$2" actual="$3" a
+  for a in $allowed; do
+    if [ "$a" = "$actual" ]; then
+      echo "  [ok]   $desc ($actual)"
+      PASS=$((PASS + 1))
+      return
+    fi
+  done
+  echo "  [FAIL] $desc (expected one of: $allowed, got $actual)"
+  FAIL=$((FAIL + 1))
+}
+
+skip() {
+  echo "  [skip] $1"
+  SKIP=$((SKIP + 1))
+}
+
+section() { echo; echo "-- $1 --"; }
+
 req() {
-  # req METHOD PATH JSON_BODY [TOKEN]
-  local method="$1" path="$2" body_arg="${3:-}" token="${4:-}"
-  local args=(-s -o "$BODY_FILE" -w '%{http_code}' -X "$method" "$BASE_URL$path" -H 'Content-Type: application/json')
-  [ -n "$body_arg" ] && args+=(-d "$body_arg")
-  [ -n "$token" ] && args+=(-H "Authorization: Bearer $token")
+  # req METHOD PATH [JSON_BODY] [TOKEN] [EXTRA_HEADER]
+  local method="$1" path="$2" body="${3:-}" token="${4:-}" extra="${5:-}"
+  local args=(-s -o "$BODY_FILE" -w '%{http_code}' -X "$method" "$BASE_URL$path")
+  # Content-Type only when there is a body (a JSON content-type with an empty
+  # body is rejected by the server, and is exactly what the browser must avoid).
+  if [ -n "$body" ]; then args+=(-H 'Content-Type: application/json' -d "$body"); fi
+  if [ -n "$token" ]; then args+=(-H "Authorization: Bearer $token"); fi
+  if [ -n "$extra" ]; then args+=(-H "$extra"); fi
   curl "${args[@]}"
 }
 
-# jsonField '.organization.id'  — dot-path into the last response body.
+# Self-pacing for rate-limited auth routes (login: 10 per minute per IP).
+LOGIN_TS=()
+paceLogin() {
+  local now cutoff t
+  local kept=()
+  now=$(date +%s)
+  cutoff=$((now - 61))
+  for t in ${LOGIN_TS[@]+"${LOGIN_TS[@]}"}; do
+    if [ "$t" -gt "$cutoff" ]; then kept+=("$t"); fi
+  done
+  LOGIN_TS=(${kept[@]+"${kept[@]}"})
+  if [ "${#kept[@]}" -ge 9 ]; then
+    local wait_s=$(( ${kept[0]} + 62 - now ))
+    echo "  ... pacing: waiting ${wait_s}s to stay under the login rate limit"
+    sleep "$wait_s"
+  fi
+  LOGIN_TS+=("$(date +%s)")
+}
+login() { paceLogin; req POST /auth/login "{\"email\":\"$1\",\"password\":\"$2\"}"; }
+
+# jsonField '.a.b.0.c' - dot-path into the last response body
 jsonField() {
   node -e '
     const fs = require("fs");
-    const path = process.argv[1];
-    let data;
-    try { data = JSON.parse(fs.readFileSync(process.argv[2], "utf8")); } catch { process.stdout.write(""); process.exit(0); }
+    let data; try { data = JSON.parse(fs.readFileSync(process.argv[2], "utf8")); } catch { process.exit(0); }
     let cur = data;
-    for (const key of path.replace(/^\./, "").split(".")) {
-      if (cur == null) break;
-      cur = cur[/^\d+$/.test(key) ? Number(key) : key];
-    }
-    process.stdout.write(cur === undefined || cur === null ? "" : String(cur));
+    for (const key of process.argv[1].replace(/^\./, "").split(".")) { if (cur == null) break; cur = cur[/^\d+$/.test(key) ? Number(key) : key]; }
+    process.stdout.write(cur === undefined || cur === null ? "" : (typeof cur === "object" ? JSON.stringify(cur) : String(cur)));
   ' "$1" "$BODY_FILE"
 }
 
 jsonLength() {
   node -e '
     const fs = require("fs");
-    const path = process.argv[1];
-    let data;
-    try { data = JSON.parse(fs.readFileSync(process.argv[2], "utf8")); } catch { process.stdout.write("0"); process.exit(0); }
+    let data; try { data = JSON.parse(fs.readFileSync(process.argv[2], "utf8")); } catch { process.stdout.write("0"); process.exit(0); }
     let cur = data;
-    for (const key of path.replace(/^\./, "").split(".")) {
-      if (cur == null) break;
-      cur = cur[key];
-    }
+    for (const key of process.argv[1].replace(/^\./, "").split(".")) { if (cur == null) break; cur = cur[key]; }
     process.stdout.write(Array.isArray(cur) ? String(cur.length) : "0");
   ' "$1" "$BODY_FILE"
 }
 
+# tokenFromLink  - the token=... value of a dev invite/reset link
+tokenFromLink() { echo "$1" | sed -n 's/.*token=\([^&"]*\).*/\1/p'; }
+
+# hdrReq <curl args>, then headerOf NAME - value of a response header (empty if absent)
+hdrReq() { curl -s -D "$HDR_FILE" -o /dev/null "$@"; }
+headerOf() { grep -i "^$1:" "$HDR_FILE" | head -1 | sed 's/^[^:]*:[[:space:]]*//' | tr -d '\r'; }
+
+yesno() { if [ "$1" = "1" ]; then echo true; else echo false; fi; }
+
 echo "== Deskly end-to-end verification against $BASE_URL =="
+echo "   $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-RUN_ID=$(date +%s)
-
-echo; echo "-- Signup / login / isolation --"
-CODE=$(req POST /auth/signup "{\"organizationName\":\"E2E Org A $RUN_ID\",\"email\":\"e2e-a-$RUN_ID@test.local\",\"password\":\"Correct-Horse-9-Battery\"}")
-check "signup creates org A" "201" "$CODE"
-ORG_A_ID=$(jsonField ".organization.id")
-ACCESS_A=$(jsonField ".accessToken")
-
-CODE=$(req POST /auth/signup "{\"organizationName\":\"E2E Org B $RUN_ID\",\"email\":\"e2e-b-$RUN_ID@test.local\",\"password\":\"Correct-Horse-9-Battery\"}")
-check "signup creates org B" "201" "$CODE"
-ORG_B_ID=$(jsonField ".organization.id")
-ACCESS_B=$(jsonField ".accessToken")
-
-check "org A and org B have different ids" "false" "$([ "$ORG_A_ID" = "$ORG_B_ID" ] && echo true || echo false)"
-
-CODE=$(req GET /me "" "$ACCESS_A")
-check "GET /me with org A's token returns org A's own user" "200" "$CODE"
-check "  ...and the right organizationId" "$ORG_A_ID" "$(jsonField ".user.organizationId")"
-
-echo; echo "-- Password reset round trip --"
-CODE=$(req POST /auth/password-reset/request "{\"email\":\"e2e-a-$RUN_ID@test.local\"}")
-check "reset request accepted" "200" "$CODE"
-RESET_LINK=$(jsonField ".devResetLinks.0")
-TOKEN=$(echo "$RESET_LINK" | sed -n 's/.*token=\(.*\)/\1/p')
-CODE=$(req POST /auth/password-reset/confirm "{\"token\":\"$TOKEN\",\"newPassword\":\"A-New-Passw0rd-123\"}")
-check "reset confirm accepted" "200" "$CODE"
-CODE=$(req POST /auth/login "{\"email\":\"e2e-a-$RUN_ID@test.local\",\"password\":\"Correct-Horse-9-Battery\"}")
-check "OLD password now rejected" "401" "$CODE"
-CODE=$(req POST /auth/login "{\"email\":\"e2e-a-$RUN_ID@test.local\",\"password\":\"A-New-Passw0rd-123\"}")
-check "NEW password works" "200" "$CODE"
-
-echo; echo "-- Ticket isolation (the requirement this feature was built around) --"
-CODE=$(req POST /tickets "{\"subject\":\"Org A private ticket $RUN_ID\"}" "$ACCESS_A")
-check "org A can create a ticket" "201" "$CODE"
-TICKET_A_ID=$(jsonField ".ticket.id")
-
-CODE=$(req GET "/tickets/$TICKET_A_ID" "" "$ACCESS_B")
-check "org B gets 404 (not 403, not someone else's data) fetching org A's ticket by id" "404" "$CODE"
-
-CODE=$(req POST "/tickets/$TICKET_A_ID/comments" "{\"body\":\"sneaky\"}" "$ACCESS_B")
-check "org B gets 404 trying to comment on org A's ticket" "404" "$CODE"
-
-CODE=$(req GET /tickets "" "$ACCESS_B")
-check "org B's own ticket list never includes org A's ticket" "0" "$(jsonLength ".tickets")"
-[ "$CODE" = "200" ] || echo "  [FAIL] org B's ticket list request itself failed ($CODE)"
-
-CODE=$(req GET "/tickets/$TICKET_A_ID" "" "$ACCESS_A")
-check "org A's own token DOES see its own ticket (proving the 404 above is isolation, not a bug)" "200" "$CODE"
-
-echo; echo "-- Invites: seat limit, role escalation, and isolation --"
-CODE=$(req POST /invites "{\"email\":\"invitee-$RUN_ID@a.test\",\"role\":\"AGENT\"}" "$ACCESS_A")
-check "org A's owner can invite a teammate" "201" "$CODE"
-INVITE_LINK=$(jsonField ".devInviteLink")
-INVITE_TOKEN=$(echo "$INVITE_LINK" | sed -n 's/.*token=\(.*\)/\1/p')
-
-CODE=$(req GET /invites "" "$ACCESS_B")
-check "org B's pending invites never include org A's invite" "0" "$(jsonLength ".invites")"
-
-CODE=$(req GET "/invites/by-token/$INVITE_TOKEN")
-check "an unauthenticated lookup of org A's invite token succeeds (the token itself is the credential)" "200" "$CODE"
-
-CODE=$(req POST /invites/accept "{\"token\":\"$INVITE_TOKEN\",\"password\":\"Another-Strong-Password-9\"}")
-check "accepting the invite creates an account and logs it in" "201" "$CODE"
-check "  ...in org A, not org B" "$ORG_A_ID" "$(jsonField ".organization.id")"
-
-CODE=$(req POST /invites/accept "{\"token\":\"$INVITE_TOKEN\",\"password\":\"Yet-Another-Password-9\"}")
-check "the same invite token cannot be used twice" "404" "$CODE"
-
-CODE=$(req POST /invites "{\"email\":\"newadmin-$RUN_ID@a.test\",\"role\":\"ADMIN\"}" "$ACCESS_A")
-check "org A's OWNER can invite someone as ADMIN" "201" "$CODE"
-ADMIN_TOKEN_VAL=$(echo "$(jsonField ".devInviteLink")" | sed -n 's/.*token=\(.*\)/\1/p')
-CODE=$(req POST /invites/accept "{\"token\":\"$ADMIN_TOKEN_VAL\",\"password\":\"Yet-Another-Password-9\"}")
-check "that invite is accepted as an ADMIN" "201" "$CODE"
-NEW_ADMIN_ACCESS=$(jsonField ".accessToken")
-
-CODE=$(req POST /invites "{\"email\":\"escalate-$RUN_ID@a.test\",\"role\":\"ADMIN\"}" "$NEW_ADMIN_ACCESS")
-check "an ADMIN (not the OWNER) is refused when trying to invite someone as ADMIN" "403" "$CODE"
-
-echo; echo "-- Billing: plan visibility and role gating --"
-CODE=$(req GET /billing/plan "" "$ACCESS_A")
-check "org A's owner can see its own plan" "200" "$CODE"
-check "  ...defaulting to FREE" "FREE" "$(jsonField ".plan")"
-check "  ...with the free-plan seat limit" "3" "$(jsonField ".seatLimit")"
-
-CODE=$(req GET /billing/plan "" "$NEW_ADMIN_ACCESS")
-check "an ADMIN can also see the plan (informational, not owner-only)" "200" "$CODE"
-
-# Org B, not org A: org A is already at its 3-seat limit from the invites
-# section above (owner + 2 accepted invites), so inviting yet another
-# teammate into it here would itself be refused (403) before ever reaching
-# the checkout-session call this is actually testing. Org B has only its
-# owner so far — plenty of room.
-CODE=$(req POST /invites "{\"email\":\"billingagent-$RUN_ID@b.test\",\"role\":\"AGENT\"}" "$ACCESS_B")
-check "org B can invite the agent used for the next check" "201" "$CODE"
-BILLING_AGENT_TOKEN=$(echo "$(jsonField ".devInviteLink")" | sed -n 's/.*token=\(.*\)/\1/p')
-CODE=$(req POST /invites/accept "{\"token\":\"$BILLING_AGENT_TOKEN\",\"password\":\"Some-Agent-Password-9\"}")
-check "  ...and the agent accepts it" "201" "$CODE"
-AGENT_ACCESS=$(jsonField ".accessToken")
-CODE=$(req POST /billing/checkout-session "" "$AGENT_ACCESS")
-check "an AGENT is refused starting checkout (definition-of-done #11)" "403" "$CODE"
-
-# Stripe test-mode keys are per-developer, not committed, so this server
-# may or may not have them configured. Either a real Checkout Session (200,
-# with real keys) or a clean 503 ("not configured", env.ts/docs/decisions.md
-# §10) is correct; anything else (a 500, a crash) is not.
-CODE=$(req POST /billing/checkout-session "" "$ACCESS_A")
-if [ "$CODE" = "200" ] || [ "$CODE" = "503" ]; then
-  echo "  [ok]   checkout-session responds correctly whether or not Stripe is configured ($CODE)"
-  PASS=$((PASS + 1))
-else
-  echo "  [FAIL] checkout-session returned an unexpected status ($CODE)"
-  FAIL=$((FAIL + 1))
+HEALTH=$(req GET /health)
+if [ "$HEALTH" != "200" ]; then
+  echo "  [FAIL] the API is not reachable at $BASE_URL (/health returned $HEALTH). Start it first."
+  exit 1
 fi
 
-echo; echo "-- Admin login separation --"
-CODE=$(req POST /admin/auth/login "{\"email\":\"e2e-a-$RUN_ID@test.local\",\"password\":\"A-New-Passw0rd-123\"}")
-check "a tenant user's credentials are rejected on the admin login route" "401" "$CODE"
+RUN_ID=$(date +%s)
+EMAIL_A="e2e-a-$RUN_ID@test.local"
+EMAIL_B="e2e-b-$RUN_ID@test.local"
 
-CODE=$(req GET /admin/organizations)
-check "admin panel rejects an unauthenticated request" "401" "$CODE"
+# ==============================================================================
+section "1. Sign up, sessions, log out (DoD 1, 2, 10)"
+CODE=$(req POST /auth/signup "{\"organizationName\":\"E2E Org A $RUN_ID\",\"email\":\"$EMAIL_A\",\"password\":\"$PW\"}")
+check "signup creates org A with an owner" "201" "$CODE"
+ORG_A_ID=$(jsonField ".organization.id"); ACCESS_A=$(jsonField ".accessToken"); REFRESH_A=$(jsonField ".refreshToken"); OWNER_A_ID=$(jsonField ".user.id")
+check "  ...as OWNER" "OWNER" "$(jsonField ".user.role")"
 
+CODE=$(req POST /auth/signup "{\"organizationName\":\"E2E Org B $RUN_ID\",\"email\":\"$EMAIL_B\",\"password\":\"$PW\"}")
+check "signup creates org B" "201" "$CODE"
+ORG_B_ID=$(jsonField ".organization.id"); ACCESS_B=$(jsonField ".accessToken"); OWNER_B_ID=$(jsonField ".user.id")
+check "org A and org B are different organizations" "false" "$([ "$ORG_A_ID" = "$ORG_B_ID" ] && echo true || echo false)"
+
+CODE=$(req POST /auth/signup "{\"organizationName\":\"E2E Org A2 $RUN_ID\",\"email\":\"$EMAIL_A\",\"password\":\"$PW\"}")
+check "a SECOND signup with the same email creates a separate organization (DoD 10)" "201" "$CODE"
+ORG_A2_ID=$(jsonField ".organization.id")
+check "  ...with its own id, not org A's" "false" "$([ "$ORG_A2_ID" = "$ORG_A_ID" ] && echo true || echo false)"
+
+CODE=$(req POST /auth/signup "{\"organizationName\":\"Weak $RUN_ID\",\"email\":\"weak-$RUN_ID@test.local\",\"password\":\"short\"}")
+check "a weak password is refused at signup" "400" "$CODE"
+
+CODE=$(req GET /me "" "$ACCESS_A")
+check "GET /me with org A's token returns org A's user" "200" "$CODE"
+check "  ...in org A" "$ORG_A_ID" "$(jsonField ".user.organizationId")"
+CODE=$(req GET /me)
+check "GET /me without a token is refused" "401" "$CODE"
+
+CODE=$(req POST /auth/refresh "{\"refreshToken\":\"$REFRESH_A\"}")
+check "a refresh token is exchanged for a new pair (silent refresh contract)" "200" "$CODE"
+NEW_ACCESS_A=$(jsonField ".accessToken"); NEW_REFRESH_A=$(jsonField ".refreshToken")
+CODE=$(req POST /auth/refresh "{\"refreshToken\":\"$REFRESH_A\"}")
+check "the OLD refresh token is revoked after rotation" "401" "$CODE"
+CODE=$(req GET /me "" "$NEW_ACCESS_A")
+check "the new access token works" "200" "$CODE"
+ACCESS_A="$NEW_ACCESS_A"
+CODE=$(req POST /auth/logout "{\"refreshToken\":\"$NEW_REFRESH_A\"}")
+check "logout revokes the session" "204" "$CODE"
+CODE=$(req POST /auth/refresh "{\"refreshToken\":\"$NEW_REFRESH_A\"}")
+check "a logged-out refresh token can no longer be used" "401" "$CODE"
+
+section "2. Password reset and password change (DoD 2)"
+CODE=$(req POST /auth/password-reset/request "{\"email\":\"$EMAIL_B\"}")
+check "reset request accepted" "200" "$CODE"
+RESET_TOKEN=$(tokenFromLink "$(jsonField ".devResetLinks.0")")
+check "  ...and the dev link (no email provider) is returned for on-screen use" "true" "$([ -n "$RESET_TOKEN" ] && echo true || echo false)"
+CODE=$(req POST /auth/password-reset/request "{\"email\":\"nobody-$RUN_ID@test.local\"}")
+check "an unknown email gets the same 200 (no account enumeration)" "200" "$CODE"
+CODE=$(req POST /auth/password-reset/confirm "{\"token\":\"$RESET_TOKEN\",\"newPassword\":\"$NEWPW\"}")
+check "reset confirm accepted" "200" "$CODE"
+CODE=$(req POST /auth/password-reset/confirm "{\"token\":\"$RESET_TOKEN\",\"newPassword\":\"Another-Passw0rd-1\"}")
+check "a reset token cannot be used twice" "400" "$CODE"
+CODE=$(login "$EMAIL_B" "$PW")
+check "the OLD password is rejected" "401" "$CODE"
+CODE=$(login "$EMAIL_B" "$NEWPW")
+check "the NEW password works" "200" "$CODE"
+ACCESS_B=$(jsonField ".accessToken")
+
+CODE=$(req POST /auth/change-password "{\"currentPassword\":\"wrong-password-1\",\"newPassword\":\"$PW\"}" "$ACCESS_B")
+check "Settings: change password with a WRONG current password is refused (400, not 401)" "400" "$CODE"
+CODE=$(req POST /auth/change-password "{\"currentPassword\":\"$NEWPW\",\"newPassword\":\"$PW\"}" "$ACCESS_B")
+check "Settings: change password with the right current password" "200" "$CODE"
+CODE=$(login "$EMAIL_B" "$PW")
+check "  ...the changed password logs in" "200" "$CODE"
+ACCESS_B=$(jsonField ".accessToken")
+
+# ==============================================================================
+section "3. Tickets and tenant isolation (DoD 4, 10)"
+CODE=$(req POST /tickets "{\"subject\":\"Org A private ticket $RUN_ID\",\"description\":\"My order never arrived and tracking has not moved.\"}" "$ACCESS_A")
+check "org A creates a ticket" "201" "$CODE"
+TICKET_A_ID=$(jsonField ".ticket.id")
+
+CODE=$(req PATCH "/tickets/$TICKET_A_ID" "{\"status\":\"PENDING\",\"priority\":\"HIGH\"}" "$ACCESS_A")
+check "org A changes its ticket's status and priority" "200" "$CODE"
+check "  ...status is now PENDING" "PENDING" "$(jsonField ".ticket.status")"
+
+CODE=$(req POST "/tickets/$TICKET_A_ID/comments" "{\"body\":\"Looking into it.\"}" "$ACCESS_A")
+check "org A adds a comment" "201" "$CODE"
+CODE=$(req GET "/tickets/$TICKET_A_ID" "" "$ACCESS_A")
+check "org A reads the ticket back with its comment" "1" "$(jsonLength ".ticket.comments")"
+
+CODE=$(req GET "/tickets/$TICKET_A_ID" "" "$ACCESS_B")
+check "org B guessing org A's ticket id is refused (404)" "404" "$CODE"
+CODE=$(req PATCH "/tickets/$TICKET_A_ID" "{\"status\":\"CLOSED\"}" "$ACCESS_B")
+check "org B cannot change org A's ticket (404)" "404" "$CODE"
+CODE=$(req POST "/tickets/$TICKET_A_ID/comments" "{\"body\":\"sneaky\"}" "$ACCESS_B")
+check "org B cannot comment on org A's ticket (404)" "404" "$CODE"
+CODE=$(req GET /tickets "" "$ACCESS_B")
+check "org B's ticket list never includes org A's ticket" "0" "$(jsonLength ".tickets")"
+CODE=$(req GET "/tickets?search=private&from=2000-01-01&to=2100-01-01" "" "$ACCESS_A")
+check "org A's list supports search and a date window" "1" "$(jsonLength ".tickets")"
+
+# ==============================================================================
+section "4. Invites, roles and seats (DoD 3, 11)"
+CODE=$(req POST /invites "{\"email\":\"agent1-$RUN_ID@a.test\",\"role\":\"OWNER\"}" "$ACCESS_A")
+check "org A's owner invites a teammate (a role in the body is ignored)" "201" "$CODE"
+check "  ...the invite is an AGENT, never OWNER" "AGENT" "$(jsonField ".invite.role")"
+INVITE1=$(tokenFromLink "$(jsonField ".devInviteLink")")
+CODE=$(req GET "/invites/by-token/$INVITE1")
+check "the invite link resolves without being signed in (the token is the credential)" "200" "$CODE"
+CODE=$(req POST /invites/accept "{\"token\":\"$INVITE1\",\"password\":\"Agent-Password-9-Xx\"}")
+check "the teammate accepts and is signed in" "201" "$CODE"
+AGENT1_ID=$(jsonField ".user.id"); AGENT1_ACCESS=$(jsonField ".accessToken")
+check "  ...in org A" "$ORG_A_ID" "$(jsonField ".organization.id")"
+CODE=$(req POST /invites/accept "{\"token\":\"$INVITE1\",\"password\":\"Agent-Password-9-Xx\"}")
+check "an invite cannot be used twice" "404" "$CODE"
+
+CODE=$(req POST /tickets "{\"subject\":\"Created by the teammate $RUN_ID\"}" "$AGENT1_ACCESS")
+check "the teammate (agent) can create a ticket" "201" "$CODE"
+AGENT_TICKET_ID=$(jsonField ".ticket.id")
+CODE=$(req PATCH "/tickets/$AGENT_TICKET_ID" "{\"status\":\"RESOLVED\"}" "$AGENT1_ACCESS")
+check "  ...and change its status" "200" "$CODE"
+
+CODE=$(req POST /invites "{\"email\":\"x-$RUN_ID@a.test\"}" "$AGENT1_ACCESS")
+check "an AGENT is refused when inviting (DoD 11)" "403" "$CODE"
+CODE=$(req GET /invites "" "$AGENT1_ACCESS")
+check "an AGENT cannot list invites" "403" "$CODE"
+CODE=$(req POST /billing/checkout-session "" "$AGENT1_ACCESS")
+check "an AGENT is refused starting billing checkout (DoD 11)" "403" "$CODE"
+CODE=$(req POST /billing/downgrade "" "$AGENT1_ACCESS")
+check "an AGENT is refused downgrading (DoD 11)" "403" "$CODE"
+
+CODE=$(req GET /invites "" "$ACCESS_B")
+check "org B never sees org A's invites" "0" "$(jsonLength ".invites")"
+
+# Seat rule: a seat is an ACTIVE USER. A pending invite does not hold one.
+CODE=$(req POST /invites "{\"email\":\"agent2-$RUN_ID@a.test\"}" "$ACCESS_A")
+check "org A (2 users, free plan = 3 seats) invites a 2nd teammate" "201" "$CODE"
+INVITE2=$(tokenFromLink "$(jsonField ".devInviteLink")")
+CODE=$(req POST /invites "{\"email\":\"agent3-$RUN_ID@a.test\"}" "$ACCESS_A")
+check "a PENDING invite does not use a seat: a 3rd invite is still allowed" "201" "$CODE"
+INVITE3=$(tokenFromLink "$(jsonField ".devInviteLink")")
+CODE=$(req POST /invites/accept "{\"token\":\"$INVITE2\",\"password\":\"Agent-Password-9-Xx\"}")
+check "the 2nd teammate accepts: org A now has 3 active users (the free limit)" "201" "$CODE"
+AGENT2_ID=$(jsonField ".user.id"); AGENT2_ACCESS=$(jsonField ".accessToken")
+CODE=$(req POST /invites/accept "{\"token\":\"$INVITE3\",\"password\":\"Agent-Password-9-Xx\"}")
+check "the 3rd invite cannot be accepted: the seat limit is enforced when a seat is taken" "403" "$CODE"
+CODE=$(req POST /invites "{\"email\":\"agent4-$RUN_ID@a.test\"}" "$ACCESS_A")
+check "with 3 active users, a new invite is refused with the seat-limit message (DoD 7)" "403" "$CODE"
+
+# ==============================================================================
+section "5. AI drafts (DoD 5, 6, 7)"
+CODE=$(req POST "/tickets/$TICKET_A_ID/draft" "" "$ACCESS_A")
+AI_CODE="$CODE"
+checkAny "org A asks for an AI draft (200 with a configured key; 503 'not available' without one; 502 on a provider hiccup)" "200 503 502" "$CODE"
+if [ "$CODE" = "502" ]; then
+  sleep 3
+  CODE=$(req POST "/tickets/$TICKET_A_ID/draft" "" "$ACCESS_A")
+  AI_CODE="$CODE"
+  checkAny "  ...retried once after a provider hiccup" "200 503 502" "$CODE"
+fi
+if [ "$AI_CODE" = "200" ]; then
+  check "  ...the draft has text" "true" "$([ -n "$(jsonField ".draft")" ] && echo true || echo false)"
+  check "  ...and reports usage 1 of 50" "1/50" "$(jsonField ".used")/$(jsonField ".limit")"
+  req GET /billing/plan "" "$ACCESS_A" > /dev/null
+  check "  ...and the owner's plan page shows 1 draft used (DoD 6)" "1" "$(jsonField ".aiDraftsUsedThisMonth")"
+else
+  skip "AI draft body/usage checks: the AI service answered $AI_CODE here (set GEMINI_API_KEY to exercise them)"
+fi
+CODE=$(req POST "/tickets/$TICKET_A_ID/draft" "" "$ACCESS_B")
+check "org B asking for a draft on org A's ticket is refused (404): nothing of A reaches a prompt" "404" "$CODE"
+CODE=$(req POST "/tickets/$TICKET_A_ID/draft")
+check "a draft request without a token is refused" "401" "$CODE"
+
+# ==============================================================================
+section "6. Billing (DoD 8, 9, partly)"
+CODE=$(req GET /billing/plan "" "$ACCESS_A")
+check "the owner sees the plan" "200" "$CODE"
+check "  ...FREE" "FREE" "$(jsonField ".plan")"
+check "  ...3 seats" "3" "$(jsonField ".seatLimit")"
+check "  ...50 AI drafts a month" "50" "$(jsonField ".aiDraftLimit")"
+check "  ...3 seats in use" "3" "$(jsonField ".seatsUsed")"
+CODE=$(req POST /billing/checkout-session "" "$ACCESS_A")
+checkAny "checkout-session answers correctly whether or not Stripe is configured (200 with keys, 503 without)" "200 503" "$CODE"
+if [ "$CODE" = "200" ]; then
+  check "  ...and returns a Stripe-hosted checkout URL" "true" "$(echo "$(jsonField ".url")" | grep -q '^https://checkout.stripe.com' && echo true || echo false)"
+fi
+CODE=$(req POST /billing/downgrade "" "$ACCESS_A")
+check "downgrading a plan that is already FREE is refused cleanly" "409" "$CODE"
+CODE=$(req POST /billing/webhook '{"type":"checkout.session.completed"}' "" "stripe-signature: t=1,v1=deadbeef")
+checkAny "a webhook with a bad signature is rejected (400 with keys, 503 without)" "400 503" "$CODE"
+
+# ==============================================================================
+section "7. Settings: contact Deskly"
+CODE=$(req POST /support/messages "{\"subject\":\"Need more seats $RUN_ID\",\"body\":\"Can we get ten seats on the free plan please?\",\"fromEmail\":\"spoof@evil.test\"}" "$ACCESS_A")
+check "an organization sends a message to Deskly" "201" "$CODE"
+SUPPORT_ID=$(jsonField ".message.id")
+CODE=$(req GET /support/messages "" "$ACCESS_B")
+check "org B never sees org A's messages" "0" "$(jsonLength ".messages")"
+
+# ==============================================================================
+section "8. Security checks (feature 7)"
+hdrReq "$BASE_URL/health"
+check "header X-Content-Type-Options: nosniff" "nosniff" "$(headerOf x-content-type-options)"
+check "header Content-Security-Policy denies everything by default" "true" "$(headerOf content-security-policy | grep -q "default-src 'none'" && echo true || echo false)"
+check "header Strict-Transport-Security is set" "true" "$([ -n "$(headerOf strict-transport-security)" ] && echo true || echo false)"
+check "the framework is not advertised (no X-Powered-By)" "" "$(headerOf x-powered-by)"
+hdrReq -H "Origin: $ALLOWED_ORIGIN" "$BASE_URL/health"
+check "CORS allows the configured frontend origin" "$ALLOWED_ORIGIN" "$(headerOf access-control-allow-origin)"
+hdrReq -H "Origin: https://evil.example" "$BASE_URL/health"
+check "CORS does NOT allow any other origin" "" "$(headerOf access-control-allow-origin)"
+CODE=$(req GET "/tickets/not-a-uuid" "" "$ACCESS_A")
+check "a malformed id in the URL is refused (404), never reaching the database" "404" "$CODE"
+CODE=$(req POST /tickets '{"subject":""}' "$ACCESS_A")
+check "an empty ticket subject is rejected (400)" "400" "$CODE"
+CODE=$(req POST /tickets '{"subject":"ok","priority":"SUPER"}' "$ACCESS_A")
+check "an unknown enum value is rejected (400)" "400" "$CODE"
+CODE=$(req POST /auth/login '{"email":"a@a.test","password":"x","organizationSlug":42}')
+check "login validates its whole body (400 for a non-string organizationSlug)" "400" "$CODE"
+CODE=$(req GET /definitely/not/a/route)
+check "an unknown route is a plain JSON 404" "404" "$CODE"
+check "  ...with no stack or internals in the body" '{"error":"Not found"}' "$(cat "$BODY_FILE")"
+CODE=$(login "nobody-$RUN_ID@test.local" "Whatever-12345")
+UNKNOWN_BODY=$(cat "$BODY_FILE")
+CODE=$(login "$EMAIL_B" "Whatever-12345")
+check "login: an unknown email and a wrong password get the identical response" "$UNKNOWN_BODY" "$(cat "$BODY_FILE")"
+UNAUTH_FAIL=0
+for route in /tickets /me /invites /billing/plan /support/messages /admin/organizations /admin/users /admin/errors /admin/settings/ai; do
+  CODE=$(req GET "$route")
+  if [ "$CODE" != "401" ]; then echo "  [FAIL] $route answered $CODE without a token (expected 401)"; UNAUTH_FAIL=1; fi
+done
+check "every tenant and admin route tried answers 401 without a token" "0" "$UNAUTH_FAIL"
 CODE=$(req GET /admin/organizations "" "$ACCESS_A")
-check "admin panel rejects a tenant access token" "401" "$CODE"
+check "a tenant token is refused on admin routes (separate auth systems)" "401" "$CODE"
+CODE=$(req POST /admin/auth/login "{\"email\":\"$EMAIL_A\",\"password\":\"$PW\"}")
+check "a tenant user's credentials are refused on the admin login" "401" "$CODE"
 
+# ==============================================================================
 CODE=$(req POST /admin/auth/login "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}")
 ADMIN_TOKEN=$(jsonField ".accessToken")
 if [ "$CODE" = "200" ] && [ -n "$ADMIN_TOKEN" ]; then
-  echo; echo "-- Platform admin as the platform's highest authority (decision #11) --"
+  section "9. Platform admin panel (DoD 12-18)"
+  CODE=$(req GET /tickets "" "$ADMIN_TOKEN")
+  check "the admin token is refused on tenant routes" "401" "$CODE"
 
-  # Org B, not org A: org A is already at its 3-seat limit from the
-  # invites section above. Org B has one free seat (owner + the billing
-  # agent invited earlier = 2 of 3).
-  req GET /me "" "$ACCESS_B" > /dev/null
-  OWNER_B_USER_ID=$(jsonField ".user.id")
+  CODE=$(req GET /admin/organizations "" "$ADMIN_TOKEN")
+  check "admin lists every organization (plan, seats, usage, billing state)" "200" "$CODE"
+  CODE=$(req GET "/admin/organizations/$ORG_A_ID" "" "$ADMIN_TOKEN")
+  check "admin opens org A" "200" "$CODE"
+  check "  ...sees its 3 users" "3" "$(jsonLength ".organization.users")"
+  check "  ...and recent activity" "true" "$([ "$(jsonLength ".recentActivity")" -gt 0 ] && echo true || echo false)"
+  check "  ...with its billing state" "ACTIVE" "$(jsonField ".organization.subscriptionStatus")"
 
-  CODE=$(req POST "/admin/organizations/$ORG_B_ID/invites" "{\"email\":\"newowner-$RUN_ID@b.test\",\"role\":\"OWNER\"}" "$ADMIN_TOKEN")
-  check "admin creates a user as OWNER directly inside org B (bypassing the ADMIN-cannot-invite-ADMIN rule, which only binds tenant callers)" "201" "$CODE"
-  NEW_OWNER_TOKEN=$(echo "$(jsonField ".devInviteLink")" | sed -n 's/.*token=\(.*\)/\1/p')
-  CODE=$(req POST /invites/accept "{\"token\":\"$NEW_OWNER_TOKEN\",\"password\":\"Yet-More-Password-9\"}")
-  check "that invite accepts through the same flow a tenant-sent one uses" "201" "$CODE"
+  # Limits take effect (DoD 15)
+  CODE=$(req PATCH "/admin/organizations/$ORG_A_ID/limits" '{"seatLimit":10}' "$ADMIN_TOKEN")
+  check "admin raises org A's seat limit to 10" "200" "$CODE"
+  CODE=$(req POST /invites "{\"email\":\"agent4-$RUN_ID@a.test\"}" "$ACCESS_A")
+  check "  ...and org A can invite again: the change took effect" "201" "$CODE"
+  INVITE4_ID=$(jsonField ".invite.id"); INVITE4=$(tokenFromLink "$(jsonField ".devInviteLink")")
+  if [ "$AI_CODE" = "200" ]; then
+    req PATCH "/admin/organizations/$ORG_A_ID/limits" '{"aiDraftLimit":1}' "$ADMIN_TOKEN" > /dev/null
+    CODE=$(req POST "/tickets/$TICKET_A_ID/draft" "" "$ACCESS_A")
+    check "AI draft limit: with 1 allowed and 1 used, the next draft is stopped (DoD 7)" "403" "$CODE"
+    check "  ...with a clear message" "true" "$(jsonField ".error" | grep -q 'all 1 AI drafts' && echo true || echo false)"
+    req PATCH "/admin/organizations/$ORG_A_ID/limits" '{"aiDraftLimit":50}' "$ADMIN_TOKEN" > /dev/null
+  else
+    skip "AI draft limit enforcement (needs a working AI key)"
+  fi
+
+  # Plans (DoD 8, 9 as far as the admin side goes)
+  CODE=$(req PATCH "/admin/organizations/$ORG_B_ID/plan" '{"plan":"PRO"}' "$ADMIN_TOKEN")
+  check "admin sets org B to PRO" "200" "$CODE"
+  req GET /billing/plan "" "$ACCESS_B" > /dev/null
+  check "  ...org B now has the Pro limits: 25 seats" "25" "$(jsonField ".seatLimit")"
+  check "  ...and 1000 AI drafts" "1000" "$(jsonField ".aiDraftLimit")"
+  CODE=$(req PATCH "/admin/organizations/$ORG_B_ID/plan" '{"plan":"FREE"}' "$ADMIN_TOKEN")
+  check "admin sets org B back to FREE; the limits come back" "200" "$CODE"
+  req GET /billing/plan "" "$ACCESS_B" > /dev/null
+  check "  ...3 seats again" "3" "$(jsonField ".seatLimit")"
+
+  # Organization suspension (DoD 16)
+  CODE=$(req PATCH "/admin/organizations/$ORG_B_ID/suspension" '{"suspended":true}' "$ADMIN_TOKEN")
+  check "admin suspends org B" "200" "$CODE"
+  CODE=$(req GET /tickets "" "$ACCESS_B")
+  check "  ...its users are refused on their very next request" "403" "$CODE"
+  CODE=$(login "$EMAIL_B" "$PW")
+  check "  ...and cannot log in" "403" "$CODE"
+  CODE=$(req PATCH "/admin/organizations/$ORG_B_ID/suspension" '{"suspended":false}' "$ADMIN_TOKEN")
+  check "admin re-enables org B" "200" "$CODE"
+  CODE=$(req GET /tickets "" "$ACCESS_B")
+  check "  ...and its users are back" "200" "$CODE"
+
+  # User suspension and deletion
+  CODE=$(req PATCH "/admin/organizations/$ORG_A_ID/users/$AGENT1_ID/suspension" '{"suspended":true}' "$ADMIN_TOKEN")
+  check "admin suspends one user (agent 1)" "200" "$CODE"
+  CODE=$(req GET /tickets "" "$AGENT1_ACCESS")
+  check "  ...their existing session is refused at once" "403" "$CODE"
+  CODE=$(login "agent1-$RUN_ID@a.test" "Agent-Password-9-Xx")
+  check "  ...and they cannot log in even with the right password" "403" "$CODE"
+  CODE=$(req GET /tickets "" "$AGENT2_ACCESS")
+  check "  ...while other users of the same organization are unaffected" "200" "$CODE"
+  CODE=$(req PATCH "/admin/organizations/$ORG_A_ID/users/$AGENT1_ID/suspension" '{"suspended":false}' "$ADMIN_TOKEN")
+  check "admin resumes agent 1" "200" "$CODE"
+  CODE=$(login "agent1-$RUN_ID@a.test" "Agent-Password-9-Xx")
+  check "  ...and they can log in again" "200" "$CODE"
+
+  CODE=$(req DELETE "/admin/organizations/$ORG_A_ID/users/$AGENT2_ID" "" "$ADMIN_TOKEN")
+  check "admin permanently deletes agent 2" "204" "$CODE"
+  CODE=$(req GET /tickets "" "$AGENT2_ACCESS")
+  check "  ...their token stops working immediately" "401" "$CODE"
+  CODE=$(req GET "/tickets/$AGENT_TICKET_ID" "" "$ACCESS_A")
+  check "  ...and tickets written by others in the organization stay readable" "200" "$CODE"
+  CODE=$(req DELETE "/admin/organizations/$ORG_B_ID/users/$OWNER_B_ID" "" "$ADMIN_TOKEN")
+  check "admin cannot delete an organization's only owner" "409" "$CODE"
+  CODE=$(req DELETE "/admin/organizations/$ORG_A_ID/users/$OWNER_B_ID" "" "$ADMIN_TOKEN")
+  check "admin cannot delete a user through the wrong organization's URL (404)" "404" "$CODE"
+
+  # Cancel a pending invite
+  CODE=$(req DELETE "/admin/organizations/$ORG_A_ID/invites/$INVITE4_ID" "" "$ADMIN_TOKEN")
+  check "admin cancels a pending invite" "204" "$CODE"
+  CODE=$(req POST /invites/accept "{\"token\":\"$INVITE4\",\"password\":\"Agent-Password-9-Xx\"}")
+  check "  ...and its link no longer works" "404" "$CODE"
+
+  # Admin creating users (the seat bug) and roles
+  CODE=$(req POST "/admin/organizations/$ORG_A_ID/invites" "{\"email\":\"viaadmin-$RUN_ID@a.test\",\"role\":\"AGENT\"}" "$ADMIN_TOKEN")
+  check "admin creates a user while the organization has pending invites: allowed" "201" "$CODE"
+  CODE=$(req POST "/admin/organizations/$ORG_A_ID/invites" "{\"email\":\"newowner-$RUN_ID@a.test\",\"role\":\"OWNER\"}" "$ADMIN_TOKEN")
+  check "admin can create an OWNER (a tenant owner cannot)" "201" "$CODE"
+  NEW_OWNER_TOKEN=$(tokenFromLink "$(jsonField ".devInviteLink")")
+  CODE=$(req POST /invites/accept "{\"token\":\"$NEW_OWNER_TOKEN\",\"password\":\"Agent-Password-9-Xx\"}")
+  check "  ...who joins as OWNER" "OWNER" "$(jsonField ".user.role")"
   NEW_OWNER_ID=$(jsonField ".user.id")
+  CODE=$(req PATCH "/admin/organizations/$ORG_A_ID/users/$NEW_OWNER_ID/role" '{"role":"AGENT"}' "$ADMIN_TOKEN")
+  check "admin changes a role" "200" "$CODE"
+  CODE=$(req PATCH "/admin/organizations/$ORG_A_ID/users/$OWNER_A_ID/role" '{"role":"AGENT"}' "$ADMIN_TOKEN")
+  check "admin cannot demote an organization's sole remaining owner" "409" "$CODE"
 
-  CODE=$(req PATCH "/admin/organizations/$ORG_A_ID/users/$NEW_OWNER_ID/role" "{\"role\":\"AGENT\"}" "$ADMIN_TOKEN")
-  check "admin cannot change a user's role while scoping the URL to the WRONG org (404, not a cross-org leak)" "404" "$CODE"
+  # AI settings (DoD 17)
+  CODE=$(req GET /admin/settings/ai "" "$ADMIN_TOKEN")
+  check "admin reads the AI settings" "200" "$CODE"
+  ORIG_ENABLED=$(jsonField ".settings.aiEnabled")
+  CODE=$(req PATCH /admin/settings/ai '{"aiEnabled":false}' "$ADMIN_TOKEN")
+  check "admin turns AI drafts off" "200" "$CODE"
+  CODE=$(req POST "/tickets/$TICKET_A_ID/draft" "" "$ACCESS_A")
+  check "  ...and drafts are refused (503) for every organization" "503" "$CODE"
+  CODE=$(req PATCH /admin/settings/ai "{\"aiEnabled\":$ORIG_ENABLED}" "$ADMIN_TOKEN")
+  check "admin restores the AI setting" "200" "$CODE"
 
-  CODE=$(req PATCH "/admin/organizations/$ORG_B_ID/users/$NEW_OWNER_ID/role" "{\"role\":\"AGENT\"}" "$ADMIN_TOKEN")
-  check "admin demotes the new owner back to AGENT (org B's original owner still holds OWNER, so this is allowed)" "200" "$CODE"
+  # Errors/alerts (DoD 18) and users
+  CODE=$(req GET "/admin/errors?level=info&limit=20" "" "$ADMIN_TOKEN")
+  check "admin reads recent log entries" "200" "$CODE"
+  check "  ...and there are entries (the actions above were logged)" "true" "$([ "$(jsonLength ".errors")" -gt 0 ] && echo true || echo false)"
+  CODE=$(req GET "/admin/errors?level=bogus" "" "$ADMIN_TOKEN")
+  check "a bad log level is rejected (400)" "400" "$CODE"
+  CODE=$(req GET "/admin/users?q=e2e-a-$RUN_ID" "" "$ADMIN_TOKEN")
+  check "admin searches users across organizations" "200" "$CODE"
+  check "  ...and finds the users" "true" "$([ "$(jsonLength ".users")" -gt 0 ] && echo true || echo false)"
+  check "  ...and the response includes no password hash" "false" "$(grep -qE 'passwordHash|argon2' "$BODY_FILE" && echo true || echo false)"
 
-  CODE=$(req PATCH "/admin/organizations/$ORG_B_ID/users/$NEW_OWNER_ID/role" "{\"role\":\"OWNER\"}" "$ADMIN_TOKEN")
-  check "  ...and promotes them back to OWNER" "200" "$CODE"
-
-  # Two owners now exist in org B (the original signup owner + NEW_OWNER_ID).
-  # Demoting the new one is fine — the original owner remains. (The actual
-  # concurrent-demotion race this guard protects against — caught in
-  # review, fixed with withOrgLock() — needs direct DB-state assertions to
-  # verify properly and is covered there, not here: see
-  # backend/test/integration/adminPanel.test.ts's "never leaves an org
-  # with zero owners under concurrent demotions" regression test.)
-  CODE=$(req PATCH "/admin/organizations/$ORG_B_ID/users/$NEW_OWNER_ID/role" "{\"role\":\"AGENT\"}" "$ADMIN_TOKEN")
-  check "demoting one of two owners succeeds (the other one remains)" "200" "$CODE"
-
-  CODE=$(req PATCH "/admin/organizations/$ORG_B_ID/users/$OWNER_B_USER_ID/role" "{\"role\":\"AGENT\"}" "$ADMIN_TOKEN")
-  check "demoting the now-SOLE remaining owner is refused" "409" "$CODE"
+  CODE=$(req GET /admin/support-messages "" "$ADMIN_TOKEN")
+  check "admin reads the contact-Deskly messages" "200" "$CODE"
+  CODE=$(req PATCH "/admin/support-messages/$SUPPORT_ID" '{"resolved":true}' "$ADMIN_TOKEN")
+  check "admin resolves a message" "200" "$CODE"
 else
-  echo; echo "-- Platform admin as the platform's highest authority: SKIPPED (no working admin login at $ADMIN_EMAIL on this server) --"
+  section "9. Platform admin panel: SKIPPED"
+  skip "no working admin login at $ADMIN_EMAIL on this server (run the seed, or set ADMIN_EMAIL / ADMIN_PASSWORD)"
 fi
 
+# ==============================================================================
+section "10. Brute-force protection (feature 1)"
+echo "  ... waiting 62s so the login rate limit window is clean for this check"
+sleep 62
+LOCK_EMAIL="e2e-lock-$RUN_ID@test.local"
+req POST /auth/signup "{\"organizationName\":\"E2E Lock $RUN_ID\",\"email\":\"$LOCK_EMAIL\",\"password\":\"$PW\"}" > /dev/null
+LOGIN_TS=()
+BAD_LOGIN_FAIL=0
+for i in 1 2 3 4 5; do
+  CODE=$(login "$LOCK_EMAIL" "wrong-password-$i")
+  if [ "$CODE" != "401" ]; then echo "  [FAIL] bad login $i answered $CODE (expected 401)"; BAD_LOGIN_FAIL=1; fi
+done
+check "5 wrong passwords in a row each answer 401" "0" "$BAD_LOGIN_FAIL"
+CODE=$(login "$LOCK_EMAIL" "$PW")
+check "the account is now locked: even the CORRECT password is refused (429)" "429" "$CODE"
+check "  ...with a retry-after hint" "true" "$([ "$(jsonField ".retryAfterSeconds")" -gt 0 ] && echo true || echo false)"
+
+# ==============================================================================
 echo
-echo "== $PASS passed, $FAIL failed =="
+echo "== $PASS passed, $FAIL failed, $SKIP skipped =="
+cat <<'NOTCHECKED'
+
+NOT checked by this script (see docs/qa-checklist.md for how each is covered or why not):
+  - Browser UI: pages, dialogs, layout. Covered only by component tests (Testing Library); no real-browser run.
+  - A real Stripe upgrade: paying through hosted Checkout with a test card, then the webhook upgrading the plan.
+    Needs a browser and `stripe listen`; this script proves checkout creation, role gating and bad-signature rejection.
+  - A downgrade of a Stripe-backed subscription (same reason).
+  - The quality of an AI draft (only that one is produced, counted, limited, and isolated per organization).
+  - Real email delivery (none is wired up: links are shown on screen, as the brief allows).
+  - The 5xx alert (definition of done 21): not built yet. Errors are logged and visible on the admin Errors page only.
+  - The live URL, the CI pipeline run, and the deploy: not set up yet.
+  - Load, and token refresh after 15 minutes of real time (covered by unit tests with mocked time).
+NOTCHECKED
 [ "$FAIL" -eq 0 ]

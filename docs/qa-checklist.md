@@ -1,195 +1,127 @@
 # End-to-end QA checklist
 
-Manual, repeatable pass against the **running app** (not the test suite —
-that's `npm run test:backend`). Run this after `npm run dev:db`,
-`prisma:migrate`, `prisma:seed`, and `npm run dev:backend` are all up.
-`scripts/verify-e2e.sh` automates the API-level checks below (`curl` +
-`node`, no `jq` dependency); items marked **[manual]** need a
-browser/Prisma Studio because they're about something the automated
-script can't assert on its own.
+One page that answers the brief's "show us what you checked and what you did
+not" (feature 9, definition of done 22). It maps every item of
+[`brief/definition-of-done.md`](../brief/definition-of-done.md) to how it is
+verified, where, and its status. The latest recorded run, with its output, is
+[`docs/verification-report.md`](verification-report.md).
 
-Maps directly to `brief/definition-of-done.md`. Check each box; if a step
-fails, log it in `docs/decisions.md` or the final write-up under "what you
-checked and what you did not," rather than silently skipping it.
+## How to run it (repeatable)
+
+```bash
+npm run dev:db                                  # Postgres in Docker
+npm run --workspace backend prisma:migrate:deploy
+npm run --workspace backend prisma:seed         # demo orgs + the platform admin login
+npm run dev:backend                             # terminal 1
+npm run verify:e2e                              # terminal 2: about two minutes
+```
+
+`npm run verify:e2e` (`scripts/verify-e2e.sh`) drives the **running** API with
+`curl`, prints one pass/fail line per check, ends with `N passed, M failed, K
+skipped`, and prints the list of what it does not check. It exits non-zero on
+any failure. It creates real, timestamped organizations, so use a development
+or test database. The `/verify-e2e` skill (`.claude/skills/verify-e2e/`) wraps
+this for an AI agent.
+
+The unit and integration test suites are a separate layer (they run against a
+real Postgres but call the app in-process): `npm run test:backend:unit`,
+`npm run test:backend:integration`, `npm run test --workspace frontend`. CI runs
+all of them plus lint and typecheck on every push.
+
+**Status key.** **E2E**: checked against the running API by `verify:e2e`.
+**Test**: covered by an automated test (in-process or component). **Manual**:
+needs a person in a browser; steps at the end. **Not checked**: said so plainly.
 
 ## As a customer
 
-- [ ] 1. `POST /auth/signup` with a new email creates a new organization
-      and returns an access + refresh token. **[automated]**
-- [ ] 2. Log out (`/auth/logout` with the refresh token), then log back in
-      with `/auth/login`. **[automated]**
-- [ ] 2a. **[manual]** In the browser at `/login`: sign in with a seeded
-      demo login (`owner@acme-demo.test` / `DemoOwnerPass!2024`), land on
-      the dashboard, click "Log out," confirm you're bounced back to
-      `/login`. Then try a wrong password (see the generic error), and
-      sign up the SAME seeded org's owner a second time elsewhere (or any
-      email already seeded under two orgs) to see the organization-picker
-      screen instead of an error.
-- [ ] 2b-ui. **[manual]** Reload the page while logged in — confirm you
-      stay logged in (session restore via `GET /me` on mount,
-      `frontend/src/context/AuthContext.tsx`) rather than bouncing to
-      `/login`.
-- [ ] 2b. Request a password reset, grab the link from
-      `devResetLinks` in the response (no real email provider yet — see
-      `docs/decisions.md`), confirm it, log in with the new password, and
-      confirm the OLD password now fails. **[automated]**
-- [ ] 3. Invite flow: an owner or admin invites a teammate; an agent is
-      refused; the organization's seat limit blocks a new invite once
-      full. **[automated]**: `backend/test/integration/invites.test.ts`
-      covers owner/admin can invite, agent refused (403), ADMIN cannot
-      grant ADMIN (403), seat-limit enforcement at both send and accept
-      time, duplicate-invite/duplicate-member rejection, expired-invite
-      rejection, and cross-organization isolation on the invite id.
-      **[manual]**: on `/team`, click "Invite teammate," send one, copy
-      the shown dev invite link (no email provider — see
-      `docs/decisions.md` §9), open it in an incognito window, set a
-      password, confirm you land on the dashboard logged in as the new
-      teammate, and the new teammate now appears in `/team` for the
-      original organization.
-- [ ] 4. Create a ticket, add comments, and change its status.
-      **[automated]** (`backend/test/integration/tickets.test.ts`,
-      `frontend/src/pages/TicketDetailPage.test.tsx`). **[manual]** On
-      `/tickets`: click "New ticket," fill in a subject (priority and
-      assignee optional), submit, confirm the card appears in the
-      "Open" column. Click into it, change status/priority/assignee via
-      the dropdowns, add a comment, confirm it appears immediately under
-      the description without a page reload.
-- [ ] 4-isolation. **An organization can never see another
-      organization's tickets** — the specific requirement this feature
-      was built around, not a generic multitenancy afterthought.
-      **[automated]**: `scripts/verify-e2e.sh` and
-      `backend/test/integration/tickets.test.ts` ("GET /tickets —
-      isolation and filtering") both create a ticket in org A, log in as
-      org B, and confirm `GET /tickets` never lists it and
-      `GET /tickets/:id` / `POST /tickets/:id/comments` against org A's
-      ticket id both return `404` with zero comment rows created — not a
-      403 or empty list that could mean "exists but hidden." **[manual]**:
-      sign in as two different seeded demo orgs in two browser profiles
-      (or one normal + one incognito window) side by side; confirm
-      neither's board or ticket URLs work for the other.
-- [ ] 5. Billing with Stripe: a free organization sees its plan/limits/usage,
-      upgrades to Pro through a real Stripe Checkout session (test mode),
-      and can downgrade back to Free. **[automated]**:
-      `backend/test/integration/billing.test.ts` covers `GET /billing/plan`
-      defaults, `POST /billing/checkout-session` (customer creation/reuse,
-      agent refused, already-Pro refused), the webhook handling
-      `checkout.session.completed`/`customer.subscription.updated`/`.deleted`
-      with a mocked Stripe SDK (no real network calls), cross-organization
-      isolation by Stripe subscription id, and `POST /billing/downgrade`
-      (agent refused, already-Free refused). **[manual]**: on `/billing` as
-      a seeded demo owner, click "Upgrade to Pro," complete Stripe's test
-      checkout with card `4242 4242 4242 4242`, land back on `/billing`,
-      and (once `stripe listen --forward-to localhost:4000/billing/webhook`
-      delivers the webhook) confirm the plan badge flips to Pro with
-      25 seats / 1,000 drafts. Click "Downgrade to Free" and confirm it
-      flips back immediately (no webhook wait needed for this direction
-      — see `docs/decisions.md` §10).
-- [ ] 6–9. AI drafts: **not yet built this round** — see
-      `docs/decisions.md` §11 "what was cut."
-- [ ] 10. Sign up twice with the SAME email, two different organization
-      names. Confirm the two organizations get different ids, and that
-      logging in afterward without a slug returns `409` with both
-      organizations listed as choices. **[automated]**
-- [ ] 11. Role enforcement (owner/admin-only actions refused for an
-      agent): **unit-tested** (`backend/test/unit/requireRole.test.ts`)
-      AND exercised end to end now that invites and billing exist —
-      `POST /invites` (403 for an agent, and 403 for an admin trying to
-      invite another admin), `POST /billing/checkout-session`, and
-      `POST /billing/downgrade` (403 for an agent) in
-      `backend/test/integration/invites.test.ts` and `billing.test.ts`.
+| # | Item | How it is verified | Status |
+|---|---|---|---|
+| 1 | Sign up, get a new organization | e2e section 1; `auth.test.ts`; `SignupPage.test.tsx` | E2E + Test. The live URL does not exist yet |
+| 2 | Log out and in; password reset | e2e sections 1-2 (login, refresh rotation, logout, reset, reuse refused, change password); `auth.test.ts`; `settings.test.ts` | E2E + Test |
+| 3 | Invite a teammate; link shown on screen | e2e section 4; `invites.test.ts`; `TeamPage.test.tsx`. The link is shown in the UI because no email provider is wired up (decision #9) | E2E + Test |
+| 4 | Teammate creates a ticket, comments, changes status | e2e sections 3-4; `tickets.test.ts`; `TicketDetailPage.test.tsx` | E2E + Test |
+| 5 | AI draft, and a clear message when the AI is slow or fails | e2e section 5 (200 with a key; 503 without; a 502 is retried once); `aiDraft.test.ts` (provider retry, timeout, a failure refunds the quota); `TicketDetailPage.test.tsx` (confirm dialog, error text) | E2E + Test. Draft *quality* **not checked** |
+| 6 | See drafts used against the plan limit | e2e section 5 (`aiDraftsUsedThisMonth`); `BillingPage.test.tsx` | E2E + Test |
+| 7 | Reach the free limit and be stopped with a clear message | e2e sections 4 (seats) and 9 (AI drafts, limit lowered by the admin); `invites.test.ts`; `aiDraft.test.ts` | E2E + Test |
+| 8 | Upgrade to Pro through Stripe Checkout (test mode) | e2e proves the checkout session is created (200 with keys) and role gating; `billing.test.ts` mocks Stripe for the webhook paths | **Manual**: pay with test card `4242 4242 4242 4242` with `stripe listen` running. **Not checked by automation** |
+| 9 | Downgrade or cancel; limits come back | e2e: downgrading a FREE plan is refused; the admin "Set Free" path restores 3 seats / 50 drafts; `billing.test.ts` (Stripe mocked) | Partly E2E. A real Stripe-backed downgrade is **Manual / not checked** |
+| 10 | Guessing another org's ticket id is refused; a second signup is separate | e2e sections 1 and 3; `multitenancy.test.ts`; `security.test.ts` | E2E + Test |
+| 11 | Agent tries owner actions and is refused | e2e section 4 (invite, list invites, checkout, downgrade); `security.test.ts` | E2E + Test |
 
 ## As the platform admin
 
-- [ ] 12. Log in at `/admin/auth/login` with the seeded admin
-      (`admin@deskly.dev` / see `prisma/seed.ts` output). Confirm a
-      *customer's* email+password gets `401` on this route, and the
-      admin's credentials get `401` on `/auth/login`. **[automated]**
-- [ ] 12-ui. **[manual]** In the browser, type the seeded admin's email
-      and password into the SAME `/login` form a customer uses. Confirm
-      you land on `/admin` (not `/`) and see the organizations table.
-      Then confirm a customer's credentials on that same form still land
-      on `/`, never `/admin` — the fallback only ever upgrades a *failed*
-      tenant attempt, it never runs for one that already succeeded.
-- [ ] 12-sidebar. **[manual]** As a customer on `/`: confirm the sidebar
-      shows the logo/title, "Dashboard," then — separated at the bottom —
-      "Settings," a divider, and "Log out," in that order. There is no
-      "Admin" link anywhere in this sidebar (see `docs/decisions.md` #6
-      — removed on purpose, a customer-facing surface must never hint
-      that an admin portal exists). As the platform admin on `/admin`:
-      confirm the SAME sidebar shows "Organizations" at top and
-      "Settings"/"Log out" at the bottom. "Log out" from either page
-      returns you to `/login` and clears the session (a page reload
-      then shows the login form, not a flash of the dashboard).
-- [ ] 13. `GET /admin/organizations` lists every org with plan, seats
-      used, AI drafts used this month, and subscription status.
-      **[automated]**
-- [ ] 14. `GET /admin/organizations/:id` shows that org's users and
-      recent audit-log activity. **[automated]**. **[manual]**: on
-      `/admin`, click an organization's name and confirm it opens
-      `/admin/organizations/:id` (this page didn't exist before this
-      round — the landing page only listed organizations).
-- [ ] 14a. Platform admin is the platform's highest authority over
-      organization membership: it can change any user's role (including
-      granting/revoking OWNER) and create a user directly inside any org
-      at any role, bypassing the tenant-side "ADMIN cannot invite ADMIN"
-      rule. **[automated]**: `backend/test/integration/adminPanel.test.ts`
-      ("platform admin manages organization membership") covers
-      promote/demote, the zero-owner guard (including under concurrent
-      demotions — a real race caught in review and fixed with the same
-      per-org lock invites use, see `docs/decisions.md` §11), cross-org
-      scoping on both the user id and the org id, admin-created invites
-      still respecting the seat limit, and those invites accepting
-      through the identical flow a tenant-sent one does. **[manual]**: on
-      an org's detail page, click "Create user," make someone an Owner,
-      copy the dev invite link, accept it in an incognito window, then
-      come back and demote the ORIGINAL owner — confirm it succeeds now
-      that two owners exist, then try demoting the last remaining owner
-      and confirm it's refused.
-- [ ] 15. `PATCH /admin/organizations/:id/limits` changes `aiDraftLimit`
-      or `seatLimit` and the new value is immediately visible on a
-      re-fetch. **[automated]**. **[manual]**: on an org's detail page,
-      change the "Seat limit" / "AI drafts / month" fields and click
-      "Save limits" — confirm the values persist on reload.
-- [ ] 16. `PATCH /admin/organizations/:id/suspension` with
-      `{"suspended": true}`, then confirm a user from that org gets `403`
-      on `/auth/login` AND on `/me` with an access token issued *before*
-      the suspension (proves it's checked per-request, not just at
-      login). Re-enable and confirm access returns. **[automated]**.
-      **[manual]**: on an org's detail page, click "Suspend
-      organization" and confirm the badge flips to "Suspended"; click
-      "Resume organization" and confirm it flips back.
-- [ ] 17. AI settings (provider/model/on-off) from the panel: **not yet
-      built** — depends on the AI drafts feature landing first.
-- [ ] 18. `GET /admin/errors` shows recent error-level entries. Trigger
-      one by hitting a route that 500s (or insert an `AuditLog` row
-      directly, as the integration test does) and confirm it appears.
-      **[automated]**
+| # | Item | How it is verified | Status |
+|---|---|---|---|
+| 12 | Separate admin login | e2e sections 8-9 (tenant credentials refused on the admin login; admin token refused on tenant routes; tenant token refused on admin routes); `adminPanel.test.ts` | E2E + Test |
+| 13 | Every organization with plan, seats, usage, subscription status | e2e section 9; `adminPanel.test.ts`; `AdminDashboardPage.test.tsx` | E2E + Test |
+| 14 | One organization: users and recent activity | e2e section 9; `AdminOrgDetailPage.test.tsx` | E2E + Test |
+| 15 | Change limits; the change takes effect | e2e section 9 (seat limit raised, invite then allowed; draft limit lowered, draft then stopped) | E2E |
+| 16 | Suspend and re-enable an organization; suspended users blocked | e2e section 9 (organization suspension and user suspension; the session is refused on the very next request) | E2E + Test |
+| 17 | AI settings (provider, model, on/off) | e2e section 9 (turn off: drafts refused for every org; restore) | E2E. The page itself: **Manual** |
+| 18 | Recent errors and alerts | e2e section 9 (log read, bad level rejected) | E2E. **Alerts: not built** (see below) |
+
+Also on the admin side, beyond the list: suspend/resume and delete a user,
+cancel a pending invite, change roles, set a plan, search users, read and
+resolve "contact Deskly" messages. All are in e2e section 9 and in
+`adminUserControls.test.ts`.
 
 ## As an engineer reading the work
 
-- [ ] 19. `AGENTS.md` "Running this locally" section, run verbatim on a
-      clean checkout, gets the app running and the tests passing.
-- [ ] 20. Push a branch, confirm `.github/workflows/ci.yml` runs and goes
-      green; confirm the `deploy` job only triggers on `main` and only
-      after `backend` passes.
-- [ ] 21. Force a 500 (e.g. temporarily throw inside a route) and confirm:
-      the client gets a generic message, no stack trace; `recordEvent`
-      writes exactly one `AuditLog` row and one log line, not a flood.
-- [ ] 22–25. See `docs/decisions.md` for the explained decisions, cuts,
-      and reasoning; see the required architecture diagram (TODO once
-      enough features exist to make it worth drawing — a diagram of
-      three endpoints is not informative).
+| # | Item | Status |
+|---|---|---|
+| 19 | One documented command runs it; tests pass | `AGENTS.md` "Running this locally"; the exact test counts of the recorded run are in the verification report |
+| 20 | CI on push; deploy only after green | `.github/workflows/ci.yml` runs lint, typecheck, tests and the frontend build, and gates two deploy jobs on both passing. **The deploy jobs have never run**: no droplet or Vercel project exists yet, so they skip with a notice. **Not checked** |
+| 21 | A server error is logged without secrets and sends **one alert, not a flood** | Logging without secrets: **checked** (`redaction.test.ts`, `security.test.ts`). The alert: **not built** (Sentry or an equivalent is the last open feature) |
+| 22 | Notes explain decisions and how each item was checked | `docs/decisions.md`, this file, `docs/verification-report.md` |
+| 23 | Tech stack choices and what was ruled out | `docs/decisions.md` (each section lists what was ruled out) |
+| 24 | A diagram of how everything interacts | `docs/architecture.md` (system, sign-in, organization scoping, AI draft, Stripe webhook, admin panel) |
+| 25 | What was not finished, and why | `docs/decisions.md`, "What is not done" |
+
+Demo data: `npm run --workspace backend prisma:seed` creates a Free-plan
+organization (Acme Retail), a Pro-plan one (Globex), tickets, and the platform
+admin.
 
 ## Security spot-checks (feature 7)
 
-- [ ] Every mutating route rejects a malformed body with `400`, not `500`
-      (covered by the "rejects a weak password" / "rejects a malformed
-      email" tests, generalized by Zod validation on every route).
-- [ ] `helmet` + locked-down CORS are active: `curl -i` the API from a
-      disallowed `Origin` and confirm no `Access-Control-Allow-Origin`
-      echoes it back.
-- [ ] No response body ever contains a password hash, a JWT secret, or a
-      raw refresh token in an error message (grep the test output for
-      the string "Secret" / "passwordHash" to be sure nothing leaked).
-- [ ] 5 wrong-password attempts lock the account for 15 minutes, on both
-      `/auth/login` and `/admin/auth/login`.
+All repeatable. Automated in `backend/test/integration/security.test.ts`,
+`backend/test/unit/redaction.test.ts`, and e2e section 8:
+
+- Input validation: bodies, queries and URL ids go through zod; a malformed id is a 404, a bad body a 400.
+- Secrets: passwords, refresh tokens and reset tokens stored hashed; no response contains a hash; the audit log never holds a raw secret; request URLs mask invite tokens.
+- Headers and CORS: helmet headers, deny-all CSP, no `X-Powered-By`; only the configured origin gets `Access-Control-Allow-Origin`.
+- Safe errors: no stack or library detail in a 4xx/5xx body; unknown email and wrong password are indistinguishable.
+- Least privilege: agent vs owner actions; tenant vs admin tokens never cross; the role is read from the database on every request, not trusted from the token.
+- Brute force: 5 wrong passwords lock the account (e2e section 10).
+
+## What is NOT checked (stated plainly)
+
+- **A real Stripe payment and the webhook upgrade.** Needs a browser, a test
+  card and `stripe listen`. Mocked at the SDK boundary in `billing.test.ts`;
+  never run end to end by the verification script.
+- **The live URL, the CI pipeline run, and the deploy.** Nothing is deployed.
+- **The 5xx alert.** Not built. Errors are logged and shown on the admin Errors page.
+- **Real email.** None is wired up; invite and reset links are shown on screen
+  (allowed by the brief).
+- **Anything in a real browser.** UI behavior is covered by Testing Library
+  component tests (jsdom), which have no layout engine: visual layout, the
+  pinned sidebar, the auto-growing comment box and dialog stacking are checked
+  by eye, not by a test.
+- **AI draft quality** (only that a draft is produced, counted, limited, and
+  never mixes organizations).
+- **Load, soak and token expiry in real time.** Refresh logic is unit tested
+  with mocked fetch; the contract is exercised live by the e2e script.
+- **Accessibility** beyond the roles and labels the component tests use.
+
+## Manual browser walk (about 10 minutes)
+
+Run the app (`npm run dev:backend`, `npm run dev:frontend`) and:
+
+1. `/signup`: create an organization; you land on the dashboard.
+2. Sign out, sign in. Click "Forgot your password?", use the link shown on screen.
+3. **Team**: invite someone, open the shown link in a private window, set a password.
+4. **Tickets**: create one, open it, change the status, comment. Try the date window and the global search.
+5. On a ticket: "Draft reply with AI" shows a confirmation with your monthly usage; confirm, edit, post.
+6. **Billing**: Upgrade, pay with `4242 4242 4242 4242` (needs the Stripe keys and `stripe listen`); the plan flips to Pro. Downgrade.
+7. **Settings**: change your password (you are signed out); send "Contact Deskly".
+8. Sign in as the platform admin (seed login): Organizations, Users, Errors, Messages, AI settings. Open an organization; suspend and delete a user; cancel an invite.
+9. Leave a page open for 16 minutes, then click something: you stay signed in (silent refresh).

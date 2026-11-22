@@ -15,6 +15,12 @@ export const loginSchema = z.object({
   password: z.string().min(1).max(256)
 });
 
+// Login accepts an optional organizationSlug to disambiguate an email that
+// exists in more than one organization (docs/decisions.md #2).
+export const loginRequestSchema = loginSchema.extend({
+  organizationSlug: z.string().trim().toLowerCase().min(1).max(120).optional()
+});
+
 export const refreshSchema = z.object({
   refreshToken: z.string().min(1)
 });

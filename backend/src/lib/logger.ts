@@ -42,16 +42,28 @@ export const logger = pino({
  * straight to the database (audit log rows the admin panel reads) goes
  * through this instead, so "where did this get logged" has one answer.
  */
-const SENSITIVE_KEYS = new Set([
-  "password",
-  "passwordHash",
-  "token",
-  "accessToken",
-  "refreshToken",
-  "authorization",
-  "cookie",
-  "secret"
-]);
+// Matched against the LOWERCASED key, by substring, so camelCase, snake_case and
+// header-style names are all caught (passwordHash, newPassword, refresh_token,
+// x-goog-api-key, stripeSecretKey, ...). An earlier version compared the
+// lowercased key against a list of camelCase names, so passwordHash,
+// accessToken and refreshToken were never actually redacted. Over-redacting a
+// harmless field is fine; leaking a secret is not.
+export const SENSITIVE_KEY_PATTERN = /password|passwd|secret|token|authorization|cookie|api[-_]?key/;
+
+/**
+ * Request URLs are logged by the HTTP server on every request. The public
+ * invite lookup carries its secret in the PATH (/invites/by-token/<token>), so
+ * mask it, and any "token" style query parameter, before the URL is logged.
+ */
+export function redactUrl(url: string): string {
+  return url
+    .replace(/(\/invites\/by-token\/)[^/?#]+/i, "$1[redacted]")
+    .replace(/([?&](?:token|access_token|refresh_token|key|api_key)=)[^&#]*/gi, "$1[redacted]");
+}
+
+export function isSensitiveKey(key: string): boolean {
+  return SENSITIVE_KEY_PATTERN.test(key.toLowerCase());
+}
 
 export function redactSensitive(value: unknown, depth = 0): unknown {
   if (depth > 6 || value === null || typeof value !== "object") {
@@ -62,7 +74,7 @@ export function redactSensitive(value: unknown, depth = 0): unknown {
   }
   const result: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-    if (SENSITIVE_KEYS.has(key.toLowerCase())) {
+    if (isSensitiveKey(key)) {
       result[key] = "[redacted]";
     } else {
       result[key] = redactSensitive(val, depth + 1);
