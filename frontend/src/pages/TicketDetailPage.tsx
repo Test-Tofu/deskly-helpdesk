@@ -67,7 +67,10 @@ export function TicketDetailPage() {
     if (!id) return;
     try {
       const updated = await updateTicket(accessToken, id, patch);
-      setTicket(updated);
+      // The PATCH response has no comments: merge it over the loaded ticket
+      // instead of replacing it, or the comment thread disappears (and
+      // rendering it crashes the page).
+      setTicket((prev) => (prev ? { ...prev, ...updated } : prev));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update the ticket.");
     }
