@@ -116,9 +116,16 @@ export interface UpdateTicketInput {
   assigneeUserId?: string | null;
 }
 
-export async function updateTicket(accessToken: string, id: string, input: UpdateTicketInput): Promise<TicketDetail> {
+/**
+ * What PATCH /tickets/:id actually returns: the ticket fields, but NOT its
+ * comments or commentCount (backend/src/tickets/routes.ts). Typed as such so
+ * a caller can't mistake it for a full TicketDetail and drop the comments.
+ */
+export type TicketUpdateResult = Omit<TicketDetail, "comments" | "commentCount">;
+
+export async function updateTicket(accessToken: string, id: string, input: UpdateTicketInput): Promise<TicketUpdateResult> {
   const body = (await authedFetch(`/tickets/${id}`, accessToken, { method: "PATCH", body: JSON.stringify(input) })) as {
-    ticket: TicketDetail;
+    ticket: TicketUpdateResult;
   };
   return body.ticket;
 }

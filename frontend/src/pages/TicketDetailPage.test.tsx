@@ -96,6 +96,65 @@ describe("<TicketDetailPage />", () => {
     expect(tickets.updateTicket).toHaveBeenCalledWith("a", "t1", { status: "RESOLVED" });
   });
 
+  // Regression: PATCH /tickets/:id returns the ticket WITHOUT `comments` or
+  // `commentCount` (backend/src/tickets/routes.ts). The page used to replace
+  // its whole ticket with that response, then crashed on `ticket.comments.length`
+  // and rendered a blank screen until a refresh.
+  describe("after an update whose response has no comments (the real PATCH shape)", () => {
+    const withComment = () =>
+      sampleDetail({
+        comments: [{ id: "c1", body: "Looking into it", isAiDraft: false, author: { id: "u1", email: "owner@a.test", role: "OWNER" }, createdAt: "2026-01-01T00:00:00.000Z" }]
+      });
+
+    function patchResponse(overrides: Partial<tickets.TicketDetail>): tickets.TicketUpdateResult {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { comments, commentCount, ...rest } = sampleDetail(overrides);
+      return rest;
+    }
+
+    it("changing the status keeps the page rendered, keeps the comments, and shows the new status", async () => {
+      vi.mocked(tickets.getTicket).mockResolvedValue(withComment());
+      vi.mocked(tickets.updateTicket).mockResolvedValue(patchResponse({ status: "RESOLVED" }));
+
+      renderDetail();
+      await screen.findByText("Looking into it");
+      const user = userEvent.setup();
+      await user.selectOptions(screen.getByLabelText(/status/i), "RESOLVED");
+
+      await waitFor(() => expect(screen.getByLabelText(/status/i)).toHaveValue("RESOLVED"));
+      expect(screen.getByText("Order never arrived")).toBeInTheDocument();
+      expect(screen.getByText("Looking into it")).toBeInTheDocument();
+      expect(screen.getByText("Comments (1)")).toBeInTheDocument();
+    });
+
+    it("changing the priority keeps the page rendered", async () => {
+      vi.mocked(tickets.getTicket).mockResolvedValue(withComment());
+      vi.mocked(tickets.updateTicket).mockResolvedValue(patchResponse({ priority: "URGENT" }));
+
+      renderDetail();
+      await screen.findByText("Looking into it");
+      const user = userEvent.setup();
+      await user.selectOptions(screen.getByLabelText(/priority/i), "URGENT");
+
+      await waitFor(() => expect(screen.getByLabelText(/priority/i)).toHaveValue("URGENT"));
+      expect(screen.getByText("Looking into it")).toBeInTheDocument();
+    });
+
+    it("changing the assignee keeps the page rendered", async () => {
+      vi.mocked(tickets.getTicket).mockResolvedValue(withComment());
+      vi.mocked(tickets.listAssignableUsers).mockResolvedValue([{ id: "u2", email: "agent@a.test", role: "AGENT" }]);
+      vi.mocked(tickets.updateTicket).mockResolvedValue(patchResponse({ assignedTo: { id: "u2", email: "agent@a.test", role: "AGENT" } }));
+
+      renderDetail();
+      await screen.findByText("Looking into it");
+      const user = userEvent.setup();
+      await user.selectOptions(await screen.findByLabelText(/assignee/i), "u2");
+
+      await waitFor(() => expect(screen.getByLabelText(/assignee/i)).toHaveValue("u2"));
+      expect(screen.getByText("Looking into it")).toBeInTheDocument();
+    });
+  });
+
   it("posting a comment calls addComment and reloads the ticket", async () => {
     vi.mocked(tickets.getTicket).mockResolvedValueOnce(sampleDetail()).mockResolvedValueOnce(
       sampleDetail({
