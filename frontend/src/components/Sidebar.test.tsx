@@ -40,6 +40,17 @@ describe("<Sidebar />", () => {
     expect(screen.getByText("Deskly")).toBeInTheDocument();
   });
 
+  // Regression: on long pages (Settings) the window scrolls, and a sidebar that
+  // is only h-screen scrolls away with it, leaving the column empty below. jsdom
+  // has no layout, so this guards the classes that keep it pinned to the viewport.
+  it("is pinned to the viewport (sticky, full height, never shrinks) so it stays put while the page scrolls", () => {
+    renderSidebar();
+    const nav = screen.getByRole("navigation", { name: /main navigation/i });
+    for (const cls of ["sticky", "top-0", "h-screen", "shrink-0", "self-start"]) {
+      expect(nav).toHaveClass(cls);
+    }
+  });
+
   it("renders every provided nav item as a link", () => {
     renderSidebar({ navItems: dashboardNavItems });
     expect(screen.getByRole("link", { name: /dashboard/i })).toHaveAttribute("href", "/");
