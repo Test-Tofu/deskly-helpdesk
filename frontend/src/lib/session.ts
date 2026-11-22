@@ -112,10 +112,16 @@ export function consumeSessionExpiredFlag(): boolean {
  * callers keep their own error mapping.
  */
 export async function fetchWithAuth(path: string, init: RequestInit | undefined, accessToken: string): Promise<Response> {
+  // Content-Type only when there IS a body. Fastify answers 400
+  // FST_ERR_CTP_EMPTY_JSON_BODY ("Body cannot be empty when content-type is
+  // application/json") to a body-less request that claims JSON, which broke
+  // every no-body call from the browser: AI drafts, revoking an invite,
+  // checkout. Server-side tests missed it because inject() sends no header.
+  const hasBody = init?.body !== undefined && init.body !== null;
   const send = (token: string) =>
     fetch(`${API_URL}${path}`, {
       ...init,
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...init?.headers }
+      headers: { ...(hasBody ? { "Content-Type": "application/json" } : {}), Authorization: `Bearer ${token}`, ...init?.headers }
     });
 
   const first = await send(loadSession()?.accessToken ?? accessToken);

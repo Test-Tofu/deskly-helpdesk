@@ -587,3 +587,15 @@ stale access token, session restore refreshes before giving up.
 - Both account kinds use their own refresh endpoint (decision #1 is untouched).
 - Ruled out: refreshing on a timer (wakes idle tabs, wastes rotations) and moving
   tokens to httpOnly cookies (a backend contract change, still open from decision #4).
+
+**Body-less requests (fix, 2026-11-22).** The shared request helper
+(`frontend/src/lib/session.ts`) used to send `Content-Type: application/json`
+on every call. Fastify answers a body-less request that claims JSON with
+`400 FST_ERR_CTP_EMPTY_JSON_BODY`, so "Draft reply with AI", "Revoke invite"
+and checkout all failed from the browser with "Bad Request". Server tests
+missed it because `app.inject()` sends no header. The helper now sets the
+header only when a body exists. Chosen over a global empty-body parser on the
+server because that would loosen parsing for every route, including the
+security-sensitive ones. Also: the Gemini provider retries Google's transient
+500/502/503/504 up to 3 attempts (0.8s, 1.6s pauses) but never a 429, a
+timeout or a network error.
