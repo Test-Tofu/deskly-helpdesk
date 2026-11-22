@@ -1,3 +1,4 @@
+import { describeError } from "../lib/errors.js";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { AppShell } from "../components/AppShell.js";
@@ -23,7 +24,7 @@ export function AdminErrorsPage() {
     setError(null);
     listErrors(accessToken, level)
       .then(setEntries)
-      .catch(() => setError("Could not load the log."));
+      .catch((err) => setError(describeError(err, "Could not load the log.")));
   }, [accessToken, level]);
 
   useEffect(() => {

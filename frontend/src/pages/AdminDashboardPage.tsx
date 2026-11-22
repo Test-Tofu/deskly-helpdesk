@@ -1,3 +1,4 @@
+import { describeError } from "../lib/errors.js";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.js";
@@ -39,8 +40,8 @@ export function AdminDashboardPage() {
       .then((orgs) => {
         if (!cancelled) setOrganizations(orgs);
       })
-      .catch(() => {
-        if (!cancelled) setError("Could not load organizations.");
+      .catch((err) => {
+        if (!cancelled) setError(describeError(err, "Could not load organizations."));
       });
 
     return () => {

@@ -70,6 +70,21 @@ describe("<AdminMessagesPage />", () => {
     expect(await screen.findByText("No open messages.")).toBeInTheDocument();
   });
 
+  it("says the session expired (not a generic load failure) when the token has expired", async () => {
+    vi.mocked(admin.listSupportMessages).mockRejectedValue(new admin.ApiError(401, "Invalid or expired token"));
+    renderPage();
+
+    expect(await screen.findByText("Your session has expired. Please sign in again.")).toBeInTheDocument();
+    expect(screen.queryByText("Could not load messages.")).not.toBeInTheDocument();
+  });
+
+  it("keeps the generic message for a server error", async () => {
+    vi.mocked(admin.listSupportMessages).mockRejectedValue(new admin.ApiError(500, "Something went wrong. Please try again."));
+    renderPage();
+
+    expect(await screen.findByText("Could not load messages.")).toBeInTheDocument();
+  });
+
   it("the Resolved tab queries resolved messages and offers Reopen", async () => {
     vi.mocked(admin.listSupportMessages).mockImplementation(async (_t, status) =>
       status === "open" ? [] : [message({ resolvedAt: "2026-01-02T00:00:00.000Z" })]
