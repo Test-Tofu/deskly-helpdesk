@@ -30,9 +30,12 @@ export function Sidebar({ navItems }: SidebarProps) {
   const { logout } = useAuth();
 
   return (
+    // sticky + h-screen: the window itself scrolls on long pages (Settings,
+    // ticket detail), so a plain h-screen sidebar scrolled away with the page
+    // and left the rest of the column empty. Pinned to the viewport instead.
     <nav
       aria-label="Main navigation"
-      className="flex h-screen w-64 flex-col bg-slate-900 px-4 py-6 text-slate-300"
+      className="sticky top-0 flex h-screen w-64 shrink-0 flex-col self-start overflow-y-auto bg-slate-900 px-4 py-6 text-slate-300"
     >
       {/* Logo + app title */}
       <div className="mb-8 flex items-center gap-2.5 px-1">
