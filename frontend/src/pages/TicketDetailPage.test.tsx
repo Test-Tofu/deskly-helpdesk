@@ -155,6 +155,17 @@ describe("<TicketDetailPage />", () => {
     });
   });
 
+  it("the comment box is large, readable (base text), and tall enough that a draft rarely needs scrolling", async () => {
+    vi.mocked(tickets.getTicket).mockResolvedValue(sampleDetail());
+    renderDetail();
+    await screen.findByText("Order never arrived");
+
+    const box = screen.getByLabelText(/add a comment/i);
+    expect(box).toHaveAttribute("rows", "10");
+    expect(box).toHaveClass("text-base", "min-h-[16rem]", "max-h-[70vh]");
+    expect(box).not.toHaveClass("text-sm");
+  });
+
   it("posting a comment calls addComment and reloads the ticket", async () => {
     vi.mocked(tickets.getTicket).mockResolvedValueOnce(sampleDetail()).mockResolvedValueOnce(
       sampleDetail({
