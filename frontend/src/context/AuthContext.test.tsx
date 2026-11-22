@@ -1,8 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, act } from "@testing-library/react";
 import { AuthProvider, useAuth } from "./AuthContext.js";
-import { saveSession, saveOrganization } from "../lib/tokens.js";
+import { saveSession, saveOrganization, loadSession } from "../lib/tokens.js";
 import * as api from "../lib/api.js";
+import * as session from "../lib/session.js";
+
+vi.mock("../lib/session.js", async () => {
+  const actual = await vi.importActual<typeof session>("../lib/session.js");
+  return { ...actual, refreshSession: vi.fn() };
+});
 
 vi.mock("../lib/api.js", async () => {
   const actual = await vi.importActual<typeof api>("../lib/api.js");
@@ -31,6 +37,7 @@ describe("<AuthProvider /> session restore", () => {
     localStorage.clear();
     vi.mocked(api.getMe).mockReset();
     vi.mocked(api.pingAdminSession).mockReset();
+    vi.mocked(session.refreshSession).mockReset().mockResolvedValue("rejected");
   });
 
   it("with no stored session, finishes loading as logged out and never calls either verify endpoint", async () => {
@@ -105,5 +112,84 @@ describe("<AuthProvider /> session restore", () => {
 
     await waitFor(() => expect(screen.getByText(/kind:none/)).toBeInTheDocument());
     expect(localStorage.getItem("deskly_access_token")).toBeNull();
+  });
+
+  it("a stale access token on reload is renewed silently: refresh, retry GET /me, stay signed in", async () => {
+    saveSession({ accessToken: "expired", refreshToken: "r1", kind: "tenant" });
+    saveOrganization({ id: "o1", name: "Acme Inc", slug: "acme" });
+    vi.mocked(api.getMe)
+      .mockResolvedValueOnce({ status: "unauthorized" })
+      .mockResolvedValueOnce({ status: "ok", data: { user: { id: "u1", email: "owner@acme.test", role: "OWNER", organizationId: "o1" } } });
+    vi.mocked(session.refreshSession).mockImplementation(async () => {
+      saveSession({ accessToken: "renewed", refreshToken: "r2", kind: "tenant" });
+      return "ok";
+    });
+
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText(/kind:tenant/)).toBeInTheDocument());
+    expect(api.getMe).toHaveBeenNthCalledWith(1, "expired");
+    expect(api.getMe).toHaveBeenNthCalledWith(2, "renewed");
+    expect(loadSession()?.accessToken).toBe("renewed");
+  });
+
+  it("a stale admin access token on reload is renewed silently too", async () => {
+    saveSession({ accessToken: "expired", refreshToken: "r1", kind: "admin" });
+    vi.mocked(api.pingAdminSession).mockResolvedValueOnce({ status: "unauthorized" }).mockResolvedValueOnce({ status: "ok" });
+    vi.mocked(session.refreshSession).mockImplementation(async () => {
+      saveSession({ accessToken: "renewed", refreshToken: "r2", kind: "admin" });
+      return "ok";
+    });
+
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText(/kind:admin/)).toBeInTheDocument());
+    expect(api.pingAdminSession).toHaveBeenNthCalledWith(2, "renewed");
+  });
+
+  it("does not even attempt a refresh when the stored token is still valid", async () => {
+    saveSession({ accessToken: "a", refreshToken: "b", kind: "tenant" });
+    vi.mocked(api.getMe).mockResolvedValue({
+      status: "ok",
+      data: { user: { id: "u1", email: "owner@acme.test", role: "OWNER", organizationId: "o1" } }
+    });
+
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText(/kind:tenant/)).toBeInTheDocument());
+    expect(session.refreshSession).not.toHaveBeenCalled();
+  });
+
+  it("when a refresh is rejected mid-session, the provider resets to logged out so RequireAuth can redirect", async () => {
+    saveSession({ accessToken: "a", refreshToken: "b", kind: "tenant" });
+    vi.mocked(api.getMe).mockResolvedValue({
+      status: "ok",
+      data: { user: { id: "u1", email: "owner@acme.test", role: "OWNER", organizationId: "o1" } }
+    });
+
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>
+    );
+    await waitFor(() => expect(screen.getByText(/kind:tenant/)).toBeInTheDocument());
+
+    act(() => {
+      window.dispatchEvent(new Event(session.SESSION_EXPIRED_EVENT));
+    });
+
+    await waitFor(() => expect(screen.getByText(/kind:none/)).toBeInTheDocument());
   });
 });

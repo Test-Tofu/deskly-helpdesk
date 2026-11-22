@@ -48,6 +48,16 @@ describe("<LoginPage /> — tenant login", () => {
     vi.mocked(api.adminLogin).mockReset();
   });
 
+  it("explains why the user is here when a failed silent refresh sent them to login, and only once", async () => {
+    sessionStorage.setItem("deskly_session_expired", "1");
+    const first = renderLoginPage();
+    expect(await screen.findByText("Your session has expired. Please sign in again.")).toBeInTheDocument();
+    first.unmount();
+
+    renderLoginPage();
+    expect(screen.queryByText("Your session has expired. Please sign in again.")).not.toBeInTheDocument();
+  });
+
   it("renders email and password fields", () => {
     renderLoginPage();
     expect(screen.getByLabelText(/email/i)).toBeInTheDocument();

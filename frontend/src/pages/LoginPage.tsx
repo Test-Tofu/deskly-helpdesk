@@ -1,7 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { login, adminLogin, type OrganizationChoice } from "../lib/api.js";
 import { useAuth } from "../context/AuthContext.js";
+import { consumeSessionExpiredFlag } from "../lib/session.js";
+import { SESSION_EXPIRED_MESSAGE } from "../lib/errors.js";
 import { TextField } from "../components/TextField.js";
 import { Button } from "../components/Button.js";
 import { Alert } from "../components/Alert.js";
@@ -32,6 +34,12 @@ export function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [organizationChoices, setOrganizationChoices] = useState<OrganizationChoice[] | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
+
+  // Set by lib/session.ts when a silent refresh was rejected and the user was sent here.
+  useEffect(() => {
+    if (consumeSessionExpiredFlag()) setSessionExpired(true);
+  }, []);
 
   function showLockout(message: string, retryAfterSeconds: number) {
     const minutes = Math.ceil(retryAfterSeconds / 60);
@@ -177,6 +185,7 @@ export function LoginPage() {
               onSubmit={handleSubmit}
               className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
             >
+              {sessionExpired && !errorMessage ? <Alert variant="info">{SESSION_EXPIRED_MESSAGE}</Alert> : null}
               {errorMessage ? <Alert variant="error">{errorMessage}</Alert> : null}
 
               <TextField

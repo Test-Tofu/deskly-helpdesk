@@ -1,4 +1,4 @@
-import { API_URL } from "./config.js";
+import { fetchWithAuth } from "./session.js";
 
 export type Plan = "FREE" | "PRO";
 export type SubscriptionStatus = "ACTIVE" | "PAST_DUE" | "CANCELED";
@@ -26,10 +26,7 @@ export class ApiError extends Error {
 async function authedFetch(path: string, accessToken: string, init?: RequestInit): Promise<unknown> {
   let res: Response;
   try {
-    res = await fetch(`${API_URL}${path}`, {
-      ...init,
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}`, ...init?.headers }
-    });
+    res = await fetchWithAuth(path, init, accessToken);
   } catch {
     throw new ApiError(0, "Could not reach the server. Is the backend running?");
   }
