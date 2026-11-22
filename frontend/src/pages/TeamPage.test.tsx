@@ -34,7 +34,7 @@ function renderTeam() {
   );
 }
 
-function mockMe(role: "OWNER" | "ADMIN" | "AGENT") {
+function mockMe(role: "OWNER" | "AGENT") {
   vi.mocked(api.getMe).mockResolvedValue({
     status: "ok",
     data: { user: { id: "u1", email: "me@a.test", role, organizationId: "o1" } }
@@ -88,11 +88,11 @@ describe("<TeamPage />", () => {
     await screen.findByText("agent@a.test");
     expect(screen.queryByRole("button", { name: /invite teammate/i })).not.toBeInTheDocument();
     expect(screen.queryByText("Pending invites")).not.toBeInTheDocument();
-    // An agent never even calls listInvites — it's an owner/admin-only route.
+    // An agent never even calls listInvites — it's an owner-only route.
     expect(invites.listInvites).not.toHaveBeenCalled();
   });
 
-  it("opening the invite modal only offers Admin as a role choice for an OWNER", async () => {
+  it("the invite modal has no role picker: an owner can only invite agents", async () => {
     mockMe("OWNER");
     vi.mocked(tickets.listAssignableUsers).mockResolvedValue([]);
     vi.mocked(invites.listInvites).mockResolvedValue([]);
@@ -101,7 +101,8 @@ describe("<TeamPage />", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /invite teammate/i }));
 
-    expect(screen.getByRole("option", { name: "Admin" })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/role/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
   });
 
   it("sending an invite shows the dev invite link and refreshes the pending list", async () => {

@@ -15,7 +15,7 @@ vi.mock("../lib/api.js", async () => {
 
 vi.mock("../lib/tickets.js", async () => {
   const actual = await vi.importActual<typeof tickets>("../lib/tickets.js");
-  return { ...actual, getTicket: vi.fn(), updateTicket: vi.fn(), addComment: vi.fn(), listAssignableUsers: vi.fn() };
+  return { ...actual, getTicket: vi.fn(), updateTicket: vi.fn(), addComment: vi.fn(), listAssignableUsers: vi.fn(), generateDraft: vi.fn() };
 });
 
 function renderDetail(id = "t1") {
@@ -56,6 +56,7 @@ describe("<TicketDetailPage />", () => {
     vi.mocked(tickets.getTicket).mockReset();
     vi.mocked(tickets.updateTicket).mockReset();
     vi.mocked(tickets.addComment).mockReset();
+    vi.mocked(tickets.generateDraft).mockReset();
     vi.mocked(tickets.listAssignableUsers).mockReset().mockResolvedValue([]);
   });
 
@@ -118,5 +119,46 @@ describe("<TicketDetailPage />", () => {
 
     await waitFor(() => expect(screen.getByText("New comment")).toBeInTheDocument());
     expect(tickets.addComment).toHaveBeenCalledWith("a", "t1", "New comment");
+  });
+
+  it("Draft reply fills the comment box and shows usage, without posting anything", async () => {
+    vi.mocked(tickets.getTicket).mockResolvedValue(sampleDetail());
+    vi.mocked(tickets.generateDraft).mockResolvedValue({ draft: "Sorry about that, we are checking.", used: 3, limit: 50 });
+
+    renderDetail();
+    await screen.findByText("Order never arrived");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /draft reply with ai/i }));
+
+    await waitFor(() => expect(screen.getByLabelText(/add a comment/i)).toHaveValue("Sorry about that, we are checking."));
+    expect(tickets.generateDraft).toHaveBeenCalledWith("a", "t1");
+    expect(screen.getByText("3 of 50 AI drafts used this month")).toBeInTheDocument();
+    expect(tickets.addComment).not.toHaveBeenCalled();
+  });
+
+  it("Draft reply keeps text the agent already typed and appends the draft after it", async () => {
+    vi.mocked(tickets.getTicket).mockResolvedValue(sampleDetail());
+    vi.mocked(tickets.generateDraft).mockResolvedValue({ draft: "Suggested text.", used: 1, limit: 50 });
+
+    renderDetail();
+    await screen.findByText("Order never arrived");
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText(/add a comment/i), "My own note");
+    await user.click(screen.getByRole("button", { name: /draft reply with ai/i }));
+
+    await waitFor(() => expect(screen.getByLabelText(/add a comment/i)).toHaveValue("My own note\n\nSuggested text."));
+  });
+
+  it("shows the server's message when the monthly draft limit is reached", async () => {
+    vi.mocked(tickets.getTicket).mockResolvedValue(sampleDetail());
+    vi.mocked(tickets.generateDraft).mockRejectedValue(new tickets.ApiError(403, "This organization has used all 50 AI drafts for this month."));
+
+    renderDetail();
+    await screen.findByText("Order never arrived");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /draft reply with ai/i }));
+
+    expect(await screen.findByText(/used all 50 AI drafts/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/add a comment/i)).toHaveValue("");
   });
 });

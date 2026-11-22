@@ -35,7 +35,13 @@ const envSchema = z.object({
   // A single recurring Price (monthly) for the PRO plan, created once in
   // the Stripe test dashboard. There's no Price for FREE — nothing is ever
   // charged for it, so there's nothing to check out into.
-  STRIPE_PRICE_ID_PRO: z.string().optional()
+  STRIPE_PRICE_ID_PRO: z.string().optional(),
+
+  // Google AI Studio key for the AI draft feature (free tier, see
+  // docs/decisions.md). Optional for the same reason as the Stripe keys:
+  // every other feature runs without it, and POST /tickets/:id/draft
+  // answers 503 with a clear message when it is unset.
+  GEMINI_API_KEY: z.string().optional()
 });
 
 export type Env = z.infer<typeof envSchema>;

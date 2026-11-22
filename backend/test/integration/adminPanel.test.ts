@@ -288,12 +288,12 @@ describe("platform admin manages organization membership (admin as the platform'
       method: "PATCH",
       url: `/admin/organizations/${signedA.organization.id}/users/${signedB.user.id}/role`,
       headers: { authorization: `Bearer ${token}` },
-      payload: { role: "ADMIN" }
+      payload: { role: "AGENT" }
     });
     expect(res.statusCode).toBe(404);
   });
 
-  it("creates a user directly inside any organization (admin isn't limited to ADMIN/AGENT the way a tenant owner is)", async () => {
+  it("creates a user directly inside any organization (admin can grant OWNER, unlike a tenant owner who can only invite agents)", async () => {
     const signed = await signup("owner4h@h.test", "Org H4");
     const token = await createAdmin();
 

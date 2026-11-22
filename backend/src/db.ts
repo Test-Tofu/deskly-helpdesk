@@ -24,7 +24,7 @@ export const rawDb = new PrismaClient({
 // organizationId column (it hangs off Ticket), so comment access is scoped
 // by first loading the parent ticket through a scoped client and checking
 // it exists; see src/tickets (future feature) for that pattern.
-const TENANT_SCOPED_MODELS = ["ticket", "invite", "aiUsageEvent", "auditLog", "user"] as const;
+const TENANT_SCOPED_MODELS = ["ticket", "invite", "aiUsageEvent", "auditLog", "user", "supportMessage"] as const;
 type TenantScopedModel = (typeof TENANT_SCOPED_MODELS)[number];
 
 function injectOrgFilter(organizationId: string, args: Record<string, unknown> | undefined) {

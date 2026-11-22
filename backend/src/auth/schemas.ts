@@ -28,6 +28,19 @@ export const confirmPasswordResetSchema = z.object({
   newPassword: z.string().min(12).max(256)
 });
 
+// Signed-in password change (Settings page). The current password is
+// re-checked even though the caller holds a valid token: a stolen or
+// left-open session must not be enough to take over the account.
+export const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1).max(256),
+    newPassword: z.string().min(12).max(256)
+  })
+  .refine((v) => v.currentPassword !== v.newPassword, {
+    message: "New password must be different from the current one",
+    path: ["newPassword"]
+  });
+
 export const adminLoginSchema = loginSchema;
 
 export type SignupInput = z.infer<typeof signupSchema>;

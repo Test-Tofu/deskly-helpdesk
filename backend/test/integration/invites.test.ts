@@ -47,14 +47,16 @@ function authHeader(token: string) {
   return { authorization: `Bearer ${token}` };
 }
 
-async function sendInvite(token: string, email: string, role: "ADMIN" | "AGENT") {
-  return app.inject({ method: "POST", url: "/invites", headers: authHeader(token), payload: { email, role } });
+// A tenant owner's invite body is just { email }: the role is always AGENT
+// (docs/decisions.md #11). Only the platform admin can grant OWNER.
+async function sendInvite(token: string, email: string, extraBody: Record<string, unknown> = {}) {
+  return app.inject({ method: "POST", url: "/invites", headers: authHeader(token), payload: { email, ...extraBody } });
 }
 
 describe("POST /invites", () => {
   it("an OWNER can invite a new teammate and gets back a dev invite link", async () => {
     const owner = await signupAndLogin("owner@a.test", "Org A");
-    const res = await sendInvite(owner.accessToken, "newhire@a.test", "AGENT");
+    const res = await sendInvite(owner.accessToken, "newhire@a.test");
     expect(res.statusCode).toBe(201);
     const body = res.json();
     expect(body.invite.email).toBe("newhire@a.test");
@@ -63,63 +65,45 @@ describe("POST /invites", () => {
     expect(body.devInviteLink).toContain("/accept-invite?token=");
   });
 
-  it("an ADMIN can also invite", async () => {
-    const owner = await signupAndLogin("owner2@a.test", "Org A2");
-    // Promote a seeded agent to ADMIN directly (no promote-role route exists
-    // yet — out of scope for this feature, tracked in docs/decisions.md).
-    const admin = await addAgent(owner.organization.id, "admin2@a.test");
-    await rawDb.user.update({ where: { id: admin.id }, data: { role: "ADMIN" } });
-    const login = await loginAs(admin.email);
-
-    const res = await sendInvite(login.accessToken, "newhire2@a.test", "AGENT");
-    expect(res.statusCode).toBe(201);
-  });
-
-  it("an AGENT is refused (definition-of-done #11: owner/admin-only actions refused for an agent)", async () => {
+  it("an AGENT is refused (definition-of-done #11: owner-only actions refused for an agent)", async () => {
     const owner = await signupAndLogin("owner3@a.test", "Org A3");
     const agent = await addAgent(owner.organization.id, "agent3@a.test");
     const login = await loginAs(agent.email);
 
-    const res = await sendInvite(login.accessToken, "newhire3@a.test", "AGENT");
+    const res = await sendInvite(login.accessToken, "newhire3@a.test");
     expect(res.statusCode).toBe(403);
   });
 
-  it("an ADMIN cannot invite someone as ADMIN — only the OWNER can (privilege escalation guard)", async () => {
+  it("an owner cannot mint another OWNER: a role in the body is ignored and the invite is an AGENT (privilege escalation guard)", async () => {
     const owner = await signupAndLogin("owner4@a.test", "Org A4");
-    const admin = await addAgent(owner.organization.id, "admin4@a.test");
-    await rawDb.user.update({ where: { id: admin.id }, data: { role: "ADMIN" } });
-    const login = await loginAs(admin.email);
-
-    const res = await sendInvite(login.accessToken, "newadmin4@a.test", "ADMIN");
-    expect(res.statusCode).toBe(403);
-  });
-
-  it("the OWNER can invite someone as ADMIN", async () => {
-    const owner = await signupAndLogin("owner5@a.test", "Org A5");
-    const res = await sendInvite(owner.accessToken, "newadmin5@a.test", "ADMIN");
+    const res = await sendInvite(owner.accessToken, "wannabe4@a.test", { role: "OWNER" });
     expect(res.statusCode).toBe(201);
+    expect(res.json().invite.role).toBe("AGENT");
+
+    const stored = await rawDb.invite.findFirst({ where: { email: "wannabe4@a.test" } });
+    expect(stored?.role).toBe("AGENT");
   });
 
   it("is refused once the organization is at its seat limit (default 3: the owner + 2 invites)", async () => {
     const owner = await signupAndLogin("owner6@a.test", "Org A6");
-    const first = await sendInvite(owner.accessToken, "one6@a.test", "AGENT");
+    const first = await sendInvite(owner.accessToken, "one6@a.test");
     expect(first.statusCode).toBe(201);
-    const second = await sendInvite(owner.accessToken, "two6@a.test", "AGENT");
+    const second = await sendInvite(owner.accessToken, "two6@a.test");
     expect(second.statusCode).toBe(201);
 
     // Owner (1) + 2 pending invites = 3, the default seatLimit. A third is refused.
-    const third = await sendInvite(owner.accessToken, "three6@a.test", "AGENT");
+    const third = await sendInvite(owner.accessToken, "three6@a.test");
     expect(third.statusCode).toBe(403);
     expect(third.json().error).toMatch(/seat limit/i);
   });
 
   it("raising seatLimit frees up room for another invite", async () => {
     const owner = await signupAndLogin("owner7@a.test", "Org A7");
-    await sendInvite(owner.accessToken, "one7@a.test", "AGENT");
-    await sendInvite(owner.accessToken, "two7@a.test", "AGENT");
+    await sendInvite(owner.accessToken, "one7@a.test");
+    await sendInvite(owner.accessToken, "two7@a.test");
     await rawDb.organization.update({ where: { id: owner.organization.id }, data: { seatLimit: 10 } });
 
-    const res = await sendInvite(owner.accessToken, "three7@a.test", "AGENT");
+    const res = await sendInvite(owner.accessToken, "three7@a.test");
     expect(res.statusCode).toBe(201);
   });
 
@@ -135,7 +119,7 @@ describe("POST /invites", () => {
     // Postgres advisory lock (src/invites/routes.ts withOrgLock) — exactly
     // one should succeed.
     const results = await Promise.all(
-      Array.from({ length: 5 }, (_, i) => sendInvite(owner.accessToken, `race18-${i}@a.test`, "AGENT"))
+      Array.from({ length: 5 }, (_, i) => sendInvite(owner.accessToken, `race18-${i}@a.test`))
     );
 
     const succeeded = results.filter((r) => r.statusCode === 201);
@@ -152,7 +136,7 @@ describe("POST /invites", () => {
     await rawDb.organization.update({ where: { id: owner.organization.id }, data: { seatLimit: 10 } }); // seats aren't the thing under test here
 
     const results = await Promise.all(
-      Array.from({ length: 5 }, () => sendInvite(owner.accessToken, "samebody19@a.test", "AGENT"))
+      Array.from({ length: 5 }, () => sendInvite(owner.accessToken, "samebody19@a.test"))
     );
 
     const succeeded = results.filter((r) => r.statusCode === 201);
@@ -166,21 +150,21 @@ describe("POST /invites", () => {
 
   it("rejects inviting an email that's already a member of this organization", async () => {
     const owner = await signupAndLogin("owner8@a.test", "Org A8");
-    const res = await sendInvite(owner.accessToken, owner.user.email, "AGENT");
+    const res = await sendInvite(owner.accessToken, owner.user.email);
     expect(res.statusCode).toBe(409);
   });
 
   it("rejects a second pending invite to the same email", async () => {
     const owner = await signupAndLogin("owner9@a.test", "Org A9");
-    await sendInvite(owner.accessToken, "dup9@a.test", "AGENT");
-    const res = await sendInvite(owner.accessToken, "dup9@a.test", "AGENT");
+    await sendInvite(owner.accessToken, "dup9@a.test");
+    const res = await sendInvite(owner.accessToken, "dup9@a.test");
     expect(res.statusCode).toBe(409);
   });
 
   it("an organization can never see or revoke another organization's invites (tenant isolation)", async () => {
     const ownerA = await signupAndLogin("ownerA10@a.test", "Org A10");
     const ownerB = await signupAndLogin("ownerB10@b.test", "Org B10");
-    const invite = await sendInvite(ownerA.accessToken, "secret10@a.test", "AGENT");
+    const invite = await sendInvite(ownerA.accessToken, "secret10@a.test");
     const inviteId = invite.json().invite.id;
 
     const listB = await app.inject({ method: "GET", url: "/invites", headers: authHeader(ownerB.accessToken) });
@@ -202,7 +186,7 @@ describe("POST /invites", () => {
 describe("GET /invites and DELETE /invites/:id", () => {
   it("lists only pending (unaccepted) invites", async () => {
     const owner = await signupAndLogin("owner11@a.test", "Org A11");
-    await sendInvite(owner.accessToken, "pending11@a.test", "AGENT");
+    await sendInvite(owner.accessToken, "pending11@a.test");
 
     const res = await app.inject({ method: "GET", url: "/invites", headers: authHeader(owner.accessToken) });
     expect(res.statusCode).toBe(200);
@@ -212,10 +196,10 @@ describe("GET /invites and DELETE /invites/:id", () => {
 
   it("revoking an invite frees its seat for a new one", async () => {
     const owner = await signupAndLogin("owner12@a.test", "Org A12");
-    const invite = await sendInvite(owner.accessToken, "one12@a.test", "AGENT");
-    await sendInvite(owner.accessToken, "two12@a.test", "AGENT");
+    const invite = await sendInvite(owner.accessToken, "one12@a.test");
+    await sendInvite(owner.accessToken, "two12@a.test");
     // Org is now at its 3-seat limit (owner + 2 pending invites).
-    const blocked = await sendInvite(owner.accessToken, "three12@a.test", "AGENT");
+    const blocked = await sendInvite(owner.accessToken, "three12@a.test");
     expect(blocked.statusCode).toBe(403);
 
     const revoke = await app.inject({
@@ -225,21 +209,21 @@ describe("GET /invites and DELETE /invites/:id", () => {
     });
     expect(revoke.statusCode).toBe(204);
 
-    const res = await sendInvite(owner.accessToken, "three12@a.test", "AGENT");
+    const res = await sendInvite(owner.accessToken, "three12@a.test");
     expect(res.statusCode).toBe(201);
   });
 });
 
 describe("GET /invites/by-token/:token and POST /invites/accept", () => {
-  async function createInviteAndGetToken(ownerToken: string, email: string, role: "ADMIN" | "AGENT" = "AGENT") {
-    const res = await sendInvite(ownerToken, email, role);
+  async function createInviteAndGetToken(ownerToken: string, email: string) {
+    const res = await sendInvite(ownerToken, email);
     const link: string = res.json().devInviteLink;
     return new URL(link).searchParams.get("token")!;
   }
 
   it("looks up a pending invite by token without requiring auth", async () => {
     const owner = await signupAndLogin("owner13@a.test", "Org A13");
-    const token = await createInviteAndGetToken(owner.accessToken, "invitee13@a.test", "AGENT");
+    const token = await createInviteAndGetToken(owner.accessToken, "invitee13@a.test");
 
     const res = await app.inject({ method: "GET", url: `/invites/by-token/${token}` });
     expect(res.statusCode).toBe(200);
@@ -257,7 +241,7 @@ describe("GET /invites/by-token/:token and POST /invites/accept", () => {
 
   it("accepting an invite creates the user, logs them in, and the invite can't be reused", async () => {
     const owner = await signupAndLogin("owner14@a.test", "Org A14");
-    const token = await createInviteAndGetToken(owner.accessToken, "invitee14@a.test", "ADMIN");
+    const token = await createInviteAndGetToken(owner.accessToken, "invitee14@a.test");
 
     const accept = await app.inject({
       method: "POST",
@@ -267,7 +251,7 @@ describe("GET /invites/by-token/:token and POST /invites/accept", () => {
     expect(accept.statusCode).toBe(201);
     const body = accept.json();
     expect(body.user.email).toBe("invitee14@a.test");
-    expect(body.user.role).toBe("ADMIN");
+    expect(body.user.role).toBe("AGENT");
     expect(body.organization.id).toBe(owner.organization.id);
     expect(typeof body.accessToken).toBe("string");
 
@@ -294,7 +278,7 @@ describe("GET /invites/by-token/:token and POST /invites/accept", () => {
     // pending after exclusion is missing, wrongly blocking the very invite
     // that was already approved to send.
     const token = await createInviteAndGetToken(owner.accessToken, "invitee17@a.test");
-    await sendInvite(owner.accessToken, "two17@a.test", "AGENT"); // now at the 3-seat limit
+    await sendInvite(owner.accessToken, "two17@a.test"); // now at the 3-seat limit
 
     const accept = await app.inject({
       method: "POST",

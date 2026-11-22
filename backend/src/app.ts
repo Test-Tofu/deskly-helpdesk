@@ -8,6 +8,8 @@ import { registerAdminRoutes } from "./admin/routes.js";
 import { registerTicketRoutes } from "./tickets/routes.js";
 import { registerInviteRoutes } from "./invites/routes.js";
 import { registerBillingRoutes } from "./billing/routes.js";
+import { registerAiRoutes } from "./ai/routes.js";
+import { registerSupportRoutes } from "./support/routes.js";
 import { authenticate } from "./middleware/authenticate.js";
 import { recordEvent } from "./lib/auditLog.js";
 import { rawDb } from "./db.js";
@@ -65,6 +67,11 @@ export async function buildApp(): Promise<FastifyInstance> {
   // content-type parser inside registerBillingRoutes must never apply to
   // any other route's JSON body parsing.
   await app.register(registerBillingRoutes);
+
+  // Own encapsulation, same reasoning: each of these adds an authenticate
+  // preHandler hook that must stay scoped to its own routes.
+  await app.register(registerAiRoutes);
+  await app.register(registerSupportRoutes);
 
   // Tenant-scoped route wiring, proving the authenticate() middleware end
   // to end independent of the ticket routes above.

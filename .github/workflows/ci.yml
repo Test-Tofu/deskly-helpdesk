@@ -1,10 +1,10 @@
 name: CI
 
 # Feature 8: "A pipeline that runs your checks on every change, and a
-# deploy path that only runs when the checks are green." The deploy job is
-# a placeholder until hosting (Vercel + the droplet) is wired up — it is
-# gated on `needs: [backend, frontend]` succeeding, which is the mechanism
-# that matters; its body gets filled in once hosting exists.
+# deploy path that only runs when the checks are green." The deploy jobs at
+# the bottom (droplet backend over SSH, then Vercel frontend) are gated on
+# `needs: [backend, frontend]` and on pushes to main, and skip themselves
+# until their secrets are configured (docs/deploy.md).
 #
 # This is an npm workspaces repo (one root package-lock.json, not one per
 # workspace) — `npm ci` runs from the repo root in every job, then each
@@ -83,9 +83,62 @@ jobs:
       - name: Build
         run: npm run build --workspace frontend
 
-  deploy:
+  # Deploy runs only on main and only after BOTH check jobs are green (the
+  # `needs` below). Backend goes first (it applies DB migrations the new
+  # frontend may depend on), then the frontend. Each step skips itself, with
+  # a notice, until its secrets exist, so the pipeline stays green on a fresh
+  # clone. Secrets and the one-time droplet setup: docs/deploy.md.
+  deploy-backend:
     needs: [backend, frontend]
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
+    concurrency: deploy-backend
+    env:
+      DROPLET_HOST: ${{ secrets.DROPLET_HOST }}
+      DROPLET_USER: ${{ secrets.DROPLET_USER }}
+      DROPLET_SSH_KEY: ${{ secrets.DROPLET_SSH_KEY }}
+      DROPLET_KNOWN_HOSTS: ${{ secrets.DROPLET_KNOWN_HOSTS }}
     steps:
-      - run: echo "Deploy step placeholder — wired up once droplet/Vercel hosting is in place. Gate (needs:[backend,frontend], main-only) is already real."
+      - name: Skip when droplet secrets are not configured
+        if: env.DROPLET_HOST == '' || env.DROPLET_USER == '' || env.DROPLET_SSH_KEY == '' || env.DROPLET_KNOWN_HOSTS == ''
+        run: echo "::notice::Backend deploy skipped: set DROPLET_HOST, DROPLET_USER, DROPLET_SSH_KEY, DROPLET_KNOWN_HOSTS (see docs/deploy.md)."
+
+      - name: Deploy over SSH
+        if: env.DROPLET_HOST != '' && env.DROPLET_USER != '' && env.DROPLET_SSH_KEY != '' && env.DROPLET_KNOWN_HOSTS != ''
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DROPLET_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          # Host key comes from a secret, not ssh-keyscan: scanning on every run would trust whoever answers.
+          printf '%s\n' "$DROPLET_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$DROPLET_USER@$DROPLET_HOST" 'bash /opt/deskly/scripts/deploy-backend.sh'
+
+  deploy-frontend:
+    needs: [deploy-backend]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    concurrency: deploy-frontend
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - name: Skip when Vercel secrets are not configured
+        if: env.VERCEL_TOKEN == '' || env.VERCEL_ORG_ID == '' || env.VERCEL_PROJECT_ID == ''
+        run: echo "::notice::Frontend deploy skipped: set VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID (see docs/deploy.md)."
+
+      - uses: actions/checkout@v4
+        if: env.VERCEL_TOKEN != '' && env.VERCEL_ORG_ID != '' && env.VERCEL_PROJECT_ID != ''
+
+      - uses: actions/setup-node@v4
+        if: env.VERCEL_TOKEN != '' && env.VERCEL_ORG_ID != '' && env.VERCEL_PROJECT_ID != ''
+        with:
+          node-version: "22"
+
+      - name: Build and deploy to Vercel (production)
+        if: env.VERCEL_TOKEN != '' && env.VERCEL_ORG_ID != '' && env.VERCEL_PROJECT_ID != ''
+        working-directory: frontend
+        run: |
+          npx --yes vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
+          npx --yes vercel@latest build --prod --token="$VERCEL_TOKEN"
+          npx --yes vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN"

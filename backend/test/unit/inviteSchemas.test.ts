@@ -2,30 +2,24 @@ import { describe, it, expect } from "vitest";
 import { createInviteSchema, acceptInviteSchema } from "../../src/invites/schemas.js";
 
 describe("createInviteSchema", () => {
-  it("accepts a valid email + role", () => {
-    expect(createInviteSchema.safeParse({ email: "new@a.test", role: "AGENT" }).success).toBe(true);
+  it("accepts a valid email", () => {
+    expect(createInviteSchema.safeParse({ email: "new@a.test" }).success).toBe(true);
   });
 
   it("lowercases and trims the email", () => {
-    const parsed = createInviteSchema.safeParse({ email: "  New@A.Test  ", role: "AGENT" });
+    const parsed = createInviteSchema.safeParse({ email: "  New@A.Test  " });
     expect(parsed.success).toBe(true);
     if (parsed.success) expect(parsed.data.email).toBe("new@a.test");
   });
 
   it("rejects an invalid email", () => {
-    expect(createInviteSchema.safeParse({ email: "not-an-email", role: "AGENT" }).success).toBe(false);
+    expect(createInviteSchema.safeParse({ email: "not-an-email" }).success).toBe(false);
   });
 
-  it("rejects role OWNER — invites only ever grant ADMIN or AGENT", () => {
-    expect(createInviteSchema.safeParse({ email: "a@a.test", role: "OWNER" }).success).toBe(false);
-  });
-
-  it("rejects an unknown role", () => {
-    expect(createInviteSchema.safeParse({ email: "a@a.test", role: "SUPERUSER" }).success).toBe(false);
-  });
-
-  it("rejects a missing role", () => {
-    expect(createInviteSchema.safeParse({ email: "a@a.test" }).success).toBe(false);
+  it("drops a role from the body: a tenant owner's invite never carries one (always AGENT)", () => {
+    const parsed = createInviteSchema.safeParse({ email: "a@a.test", role: "OWNER" });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect("role" in parsed.data).toBe(false);
   });
 });
 

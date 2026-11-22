@@ -18,6 +18,12 @@ vi.mock("../lib/tickets.js", async () => {
   return { ...actual, listTickets: vi.fn(), createTicket: vi.fn(), listAssignableUsers: vi.fn() };
 });
 
+/** The filters argument of the nth listTickets call (negative counts from the end). */
+function filtersOfCall(n: number): tickets.ListTicketsFilters {
+  const calls = vi.mocked(tickets.listTickets).mock.calls;
+  return calls.at(n)?.[1] ?? {};
+}
+
 function renderBoard() {
   return render(
     <AuthProvider>
@@ -102,10 +108,46 @@ describe("<TicketsBoardPage />", () => {
     await waitFor(() => expect(tickets.listTickets).toHaveBeenCalledTimes(1));
 
     const user = userEvent.setup();
-    await user.type(screen.getByPlaceholderText(/search tickets/i), "refund");
+    await user.type(screen.getByPlaceholderText(/search all tickets/i), "refund");
 
     await waitFor(() =>
       expect(tickets.listTickets).toHaveBeenLastCalledWith("a", expect.objectContaining({ search: "refund" }))
     );
+  });
+
+  it("loads a 14-day window by default and searches across all dates once a search term is typed", async () => {
+    vi.mocked(tickets.listTickets).mockResolvedValue({ tickets: [], total: 0 });
+    renderBoard();
+    await waitFor(() => expect(tickets.listTickets).toHaveBeenCalledTimes(1));
+
+    const first = filtersOfCall(0);
+    expect(first.from).toBeTruthy();
+    expect(first.to).toBeTruthy();
+    const spanDays = (new Date(first.to!).getTime() - new Date(first.from!).getTime()) / 86_400_000;
+    expect(Math.round(spanDays)).toBe(14);
+
+    const user = userEvent.setup();
+    await user.type(screen.getByPlaceholderText(/search all tickets/i), "refund");
+    await waitFor(() => {
+      const last = filtersOfCall(-1);
+      expect(last.search).toBe("refund");
+      expect(last.from).toBeUndefined();
+      expect(last.to).toBeUndefined();
+    });
+    expect(screen.getByRole("button", { name: /previous 2 weeks/i })).toBeDisabled();
+  });
+
+  it("the previous button moves the window back by 14 days", async () => {
+    vi.mocked(tickets.listTickets).mockResolvedValue({ tickets: [], total: 0 });
+    renderBoard();
+    await waitFor(() => expect(tickets.listTickets).toHaveBeenCalledTimes(1));
+    const firstFrom = new Date(filtersOfCall(0).from!).getTime();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /previous 2 weeks/i }));
+
+    await waitFor(() => expect(tickets.listTickets).toHaveBeenCalledTimes(2));
+    const secondFrom = new Date(filtersOfCall(1).from!).getTime();
+    expect(Math.round((firstFrom - secondFrom) / 86_400_000)).toBe(14);
   });
 });

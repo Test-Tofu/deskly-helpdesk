@@ -13,6 +13,7 @@ import {
   updateTicket,
   addComment,
   listAssignableUsers,
+  generateDraft,
   ApiError,
   type TicketDetail,
   type TicketUser,
@@ -36,6 +37,9 @@ export function TicketDetailPage() {
   const [users, setUsers] = useState<TicketUser[]>([]);
   const [commentBody, setCommentBody] = useState("");
   const [isPostingComment, setIsPostingComment] = useState(false);
+  const [isDrafting, setIsDrafting] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const [draftUsage, setDraftUsage] = useState<{ used: number; limit: number } | null>(null);
 
   const load = useCallback(() => {
     if (!id) return;
@@ -66,6 +70,23 @@ export function TicketDetailPage() {
       setTicket(updated);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update the ticket.");
+    }
+  }
+
+  // The draft only fills the comment box. A person reads and edits it, and
+  // nothing is posted until they press Comment. Existing text is kept.
+  async function handleDraft() {
+    if (!id) return;
+    setIsDrafting(true);
+    setDraftError(null);
+    try {
+      const result = await generateDraft(accessToken, id);
+      setCommentBody((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${result.draft}` : result.draft));
+      setDraftUsage({ used: result.used, limit: result.limit });
+    } catch (err) {
+      setDraftError(err instanceof Error ? err.message : "Could not generate a draft.");
+    } finally {
+      setIsDrafting(false);
     }
   }
 
@@ -155,9 +176,22 @@ export function TicketDetailPage() {
                   value={commentBody}
                   onChange={(e) => setCommentBody(e.target.value)}
                 />
-                <Button type="submit" isLoading={isPostingComment} className="self-end">
-                  Comment
-                </Button>
+                {draftError ? <Alert variant="error">{draftError}</Alert> : null}
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <Button type="button" variant="secondary" isLoading={isDrafting} onClick={() => void handleDraft()}>
+                      Draft reply with AI
+                    </Button>
+                    {draftUsage ? (
+                      <span className="text-xs text-slate-400">
+                        {draftUsage.used} of {draftUsage.limit} AI drafts used this month
+                      </span>
+                    ) : null}
+                  </div>
+                  <Button type="submit" isLoading={isPostingComment}>
+                    Comment
+                  </Button>
+                </div>
               </form>
             </div>
           </div>

@@ -204,6 +204,15 @@ export function LoginPage() {
               </Link>
             </form>
           )}
+
+          {organizationChoices ? null : (
+            <p className="mt-6 text-center text-sm text-slate-500">
+              Not signed up yet?{" "}
+              <Link to="/signup" className="font-medium text-deskly-600 hover:text-deskly-700">
+                Create an organization
+              </Link>
+            </p>
+          )}
         </div>
       </div>
     </div>

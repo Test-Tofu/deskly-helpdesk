@@ -99,6 +99,7 @@ model Organization {
   invites    Invite[]
   aiUsage    AiUsageEvent[]
   auditLogs  AuditLog[]
+  supportMessages SupportMessage[]
 
   @@map("organizations")
 }
@@ -314,4 +315,27 @@ model PlatformSetting {
   updatedAt  DateTime @updatedAt
 
   @@map("platform_settings")
+}
+
+// "Contact Deskly" messages from an organization's Settings page to the
+// platform admin (who answers by email: there is no chat or reply thread).
+// userId is a plain id, not an FK, so removing a user never deletes the
+// record of what they asked. resolvedAt is the whole status model: null =
+// open, set = the admin dealt with it.
+model SupportMessage {
+  id             String   @id @default(uuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  userId         String
+  fromEmail      String
+  subject        String
+  body           String
+
+  resolvedAt     DateTime?
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([resolvedAt, createdAt])
+  @@map("support_messages")
 }
