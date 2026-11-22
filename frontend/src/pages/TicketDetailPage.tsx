@@ -145,7 +145,7 @@ export function TicketDetailPage() {
                 <h1 className="text-xl font-semibold text-slate-900">{ticket.subject}</h1>
                 <Badge variant={PRIORITY_BADGE_VARIANT[ticket.priority]}>{PRIORITY_LABEL[ticket.priority]}</Badge>
               </div>
-              <p className="mt-3 whitespace-pre-wrap text-sm text-slate-600">
+              <p className="mt-3 whitespace-pre-wrap text-base leading-relaxed text-slate-700">
                 {ticket.description || <span className="text-slate-400">No description.</span>}
               </p>
             </div>
@@ -165,7 +165,7 @@ export function TicketDetailPage() {
                         <span className="text-sm font-medium text-slate-700">{comment.author.email}</span>
                         <span className="text-xs text-slate-400">{new Date(comment.createdAt).toLocaleString()}</span>
                       </div>
-                      <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{comment.body}</p>
+                      <p className="mt-1 whitespace-pre-wrap text-base leading-relaxed text-slate-700">{comment.body}</p>
                     </div>
                   </div>
                 ))}
@@ -175,7 +175,9 @@ export function TicketDetailPage() {
               <form onSubmit={handleAddComment} className="mt-4 flex flex-col gap-2">
                 <TextArea
                   label="Add a comment"
-                  rows={3}
+                  rows={10}
+                  autoGrow
+                  textareaClassName="min-h-[16rem] max-h-[70vh] resize-y text-base leading-relaxed"
                   value={commentBody}
                   onChange={(e) => setCommentBody(e.target.value)}
                 />
