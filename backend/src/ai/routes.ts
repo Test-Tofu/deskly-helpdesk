@@ -92,7 +92,7 @@ export async function registerAiRoutes(app: FastifyInstance): Promise<void> {
         description: ticket.description,
         status: ticket.status,
         priority: ticket.priority,
-        comments: ticket.comments.map((c) => ({ authorEmail: c.author.email, body: c.body, createdAt: c.createdAt }))
+        comments: ticket.comments.map((c) => ({ authorEmail: c.author?.email ?? "deleted user", body: c.body, createdAt: c.createdAt }))
       });
       const result = await provider.generate(prompt, settings.aiModel);
 

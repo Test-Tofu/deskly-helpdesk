@@ -23,7 +23,10 @@ vi.mock("../lib/admin.js", async () => {
     updateOrganizationLimits: vi.fn(),
     setOrganizationSuspension: vi.fn(),
     createOrganizationInvite: vi.fn(),
-    setOrganizationPlan: vi.fn()
+    setOrganizationPlan: vi.fn(),
+    setUserSuspension: vi.fn(),
+    deleteUser: vi.fn(),
+    cancelOrganizationInvite: vi.fn()
   };
 });
 
@@ -52,8 +55,8 @@ const sampleOrg: admin.AdminOrganizationDetail = {
   stripeCustomerId: null,
   stripeSubscriptionId: null,
   users: [
-    { id: "u1", email: "owner@a.test", role: "OWNER", createdAt: "2026-01-01T00:00:00.000Z", lockedUntil: null },
-    { id: "u2", email: "agent@a.test", role: "AGENT", createdAt: "2026-01-01T00:00:00.000Z", lockedUntil: null }
+    { id: "u1", email: "owner@a.test", role: "OWNER", suspended: false, createdAt: "2026-01-01T00:00:00.000Z", lockedUntil: null },
+    { id: "u2", email: "agent@a.test", role: "AGENT", suspended: false, createdAt: "2026-01-01T00:00:00.000Z", lockedUntil: null }
   ]
 };
 
@@ -69,6 +72,102 @@ describe("<AdminOrgDetailPage />", () => {
     vi.mocked(admin.setOrganizationSuspension).mockReset();
     vi.mocked(admin.createOrganizationInvite).mockReset();
     vi.mocked(admin.setOrganizationPlan).mockReset();
+    vi.mocked(admin.setUserSuspension).mockReset();
+    vi.mocked(admin.deleteUser).mockReset();
+    vi.mocked(admin.cancelOrganizationInvite).mockReset();
+  });
+
+  describe("user controls", () => {
+    it("shows each user's status, and Suspend calls setUserSuspension(true) then refreshes", async () => {
+      vi.mocked(admin.getOrganization).mockResolvedValue({ organization: sampleOrg, recentActivity: [] });
+      vi.mocked(admin.setUserSuspension).mockResolvedValue(undefined);
+      renderDetail();
+      await screen.findByText("Acme");
+      expect(screen.getAllByText("Active").length).toBeGreaterThanOrEqual(2);
+
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Suspend agent@a.test" }));
+
+      await waitFor(() => expect(admin.setUserSuspension).toHaveBeenCalledWith("a", "o1", "u2", true));
+      expect(admin.getOrganization).toHaveBeenCalledTimes(2); // reloaded
+    });
+
+    it("a suspended user shows a Suspended badge and a Resume button that un-suspends", async () => {
+      const suspendedOrg = { ...sampleOrg, users: [sampleOrg.users[0]!, { ...sampleOrg.users[1]!, suspended: true }] };
+      vi.mocked(admin.getOrganization).mockResolvedValue({ organization: suspendedOrg, recentActivity: [] });
+      vi.mocked(admin.setUserSuspension).mockResolvedValue(undefined);
+      renderDetail();
+      await screen.findByText("Acme");
+      expect(screen.getByText("Suspended")).toBeInTheDocument();
+
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Resume agent@a.test" }));
+
+      await waitFor(() => expect(admin.setUserSuspension).toHaveBeenCalledWith("a", "o1", "u2", false));
+    });
+
+    it("Delete asks for confirmation first; Cancel deletes nothing", async () => {
+      vi.mocked(admin.getOrganization).mockResolvedValue({ organization: sampleOrg, recentActivity: [] });
+      renderDetail();
+      await screen.findByText("Acme");
+      const user = userEvent.setup();
+
+      await user.click(screen.getByRole("button", { name: "Delete agent@a.test" }));
+      const dialog = await screen.findByRole("dialog", { name: /delete user/i });
+      expect(within(dialog).getByText("agent@a.test")).toBeInTheDocument();
+      expect(within(dialog).getByText(/cannot be undone/i)).toBeInTheDocument();
+      expect(admin.deleteUser).not.toHaveBeenCalled();
+
+      await user.click(within(dialog).getByRole("button", { name: /^cancel$/i }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(admin.deleteUser).not.toHaveBeenCalled();
+    });
+
+    it("confirming Delete calls deleteUser and refreshes", async () => {
+      vi.mocked(admin.getOrganization).mockResolvedValue({ organization: sampleOrg, recentActivity: [] });
+      vi.mocked(admin.deleteUser).mockResolvedValue(undefined);
+      renderDetail();
+      await screen.findByText("Acme");
+      const user = userEvent.setup();
+
+      await user.click(screen.getByRole("button", { name: "Delete agent@a.test" }));
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /^delete user$/i }));
+
+      await waitFor(() => expect(admin.deleteUser).toHaveBeenCalledWith("a", "o1", "u2"));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(admin.getOrganization).toHaveBeenCalledTimes(2);
+    });
+
+    it("shows the server's message when the only owner can't be deleted", async () => {
+      vi.mocked(admin.getOrganization).mockResolvedValue({ organization: sampleOrg, recentActivity: [] });
+      vi.mocked(admin.deleteUser).mockRejectedValue(new admin.ApiError(409, "This is the organization's only owner. Promote someone else to owner first."));
+      renderDetail();
+      await screen.findByText("Acme");
+      const user = userEvent.setup();
+
+      await user.click(screen.getByRole("button", { name: "Delete owner@a.test" }));
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /^delete user$/i }));
+
+      expect(await screen.findByText(/only owner/i)).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("Cancel invite calls cancelOrganizationInvite and refreshes the pending list", async () => {
+      vi.mocked(admin.getOrganization).mockResolvedValue({ organization: sampleOrg, recentActivity: [] });
+      vi.mocked(admin.listOrganizationInvites)
+        .mockResolvedValueOnce([
+          { id: "i1", email: "pending@a.test", role: "AGENT", createdAt: "2026-01-01T00:00:00.000Z", expiresAt: "2026-01-08T00:00:00.000Z", expired: false }
+        ])
+        .mockResolvedValueOnce([]);
+      vi.mocked(admin.cancelOrganizationInvite).mockResolvedValue(undefined);
+      renderDetail();
+      const user = userEvent.setup();
+
+      await user.click(await screen.findByRole("button", { name: "Cancel invite for pending@a.test" }));
+
+      await waitFor(() => expect(admin.cancelOrganizationInvite).toHaveBeenCalledWith("a", "o1", "i1"));
+      expect(await screen.findByText("No pending invites.")).toBeInTheDocument();
+    });
   });
 
   it("shows AI usage against the limit and sets the plan via setOrganizationPlan", async () => {
@@ -94,7 +193,7 @@ describe("<AdminOrgDetailPage />", () => {
 
   it("changing a user's role calls changeUserRole and refreshes", async () => {
     vi.mocked(admin.getOrganization).mockResolvedValue({ organization: sampleOrg, recentActivity: [] });
-    vi.mocked(admin.changeUserRole).mockResolvedValue({ id: "u2", email: "agent@a.test", role: "OWNER", createdAt: "2026-01-01T00:00:00.000Z", lockedUntil: null });
+    vi.mocked(admin.changeUserRole).mockResolvedValue({ id: "u2", email: "agent@a.test", role: "OWNER", suspended: false, createdAt: "2026-01-01T00:00:00.000Z", lockedUntil: null });
     renderDetail();
     await screen.findByText("Acme");
 

@@ -26,32 +26,19 @@ export async function withOrgLock<T>(organizationId: string, fn: (tx: Tx) => Pro
 }
 
 /**
- * A seat is "in use" if it's a real user OR a pending (unexpired,
- * unaccepted) invite — not just existing users. Without counting pending
- * invites, an owner at a 3-seat limit could fire off five invites in a row
- * (each individually passes the check) and have all five accepted,
- * overselling the plan the moment the second one lands.
+ * A seat is "in use" by an ACTIVE USER only. A pending invite does not hold a
+ * seat: an unaccepted invite is not a person using the product, and counting
+ * it made an organization with 2 users and 1 pending invite look full at 3
+ * seats and blocked an admin from adding a user (docs/decisions.md #9).
  *
- * `excludeInviteId` matters only at ACCEPT time: that invite already
- * reserved its seat the moment it was sent, so re-counting it as "pending"
- * while also checking whether accepting it fits would double-count the
- * exact same seat against itself — accepting an invite converts a reserved
- * seat from pending to confirmed, it doesn't claim a new one. Omitted when
- * creating a new invite, where there is no such invite yet to exclude.
+ * The limit is still never exceeded because it is enforced where seats are
+ * actually taken: at invite creation (refuse when users are already at the
+ * limit, since nobody could join) and again at accept time under the
+ * per-organization lock (the invite route), so several pending invites
+ * racing for the last seat result in exactly one acceptance.
  */
-export async function countSeatsInUse(tx: Tx, organizationId: string, excludeInviteId?: string): Promise<number> {
-  const [userCount, pendingInviteCount] = await Promise.all([
-    tx.user.count({ where: { organizationId } }),
-    tx.invite.count({
-      where: {
-        organizationId,
-        acceptedAt: null,
-        expiresAt: { gt: new Date() },
-        ...(excludeInviteId ? { id: { not: excludeInviteId } } : {})
-      }
-    })
-  ]);
-  return userCount + pendingInviteCount;
+export async function countSeatsInUse(tx: Tx, organizationId: string): Promise<number> {
+  return tx.user.count({ where: { organizationId } });
 }
 
 export interface InviteSummary {
@@ -100,7 +87,7 @@ export async function createInvite(params: {
       return {
         ok: false,
         status: 403,
-        error: `This organization is at its seat limit (${org.seatLimit}). Raise the limit or free up a seat to invite another teammate.`
+        error: `This organization is at its seat limit (${org.seatLimit}). Raise the limit or remove a user to invite another teammate.`
       };
     }
 

@@ -60,7 +60,9 @@ export function AdminUsersPage() {
                   <Badge variant={u.role === "OWNER" ? "success" : "neutral"}>{u.role}</Badge>
                 </td>
                 <td className="px-5 py-3">
-                  {u.lockedUntil && new Date(u.lockedUntil) > new Date() ? (
+                  {u.suspended ? (
+                    <Badge variant="danger">Suspended</Badge>
+                  ) : u.lockedUntil && new Date(u.lockedUntil) > new Date() ? (
                     <Badge variant="warning">Locked</Badge>
                   ) : u.organization.suspended ? (
                     <Badge variant="danger">Org suspended</Badge>

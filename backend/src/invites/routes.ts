@@ -81,12 +81,12 @@ export async function registerInviteRoutes(app: FastifyInstance): Promise<void> 
       // accepted, in the meantime. Inside the same locked transaction as
       // the write below, so nothing can slip in between this check and the
       // user actually being created.
-      const seatsInUse = await countSeatsInUse(tx, invite.organizationId, invite.id);
+      const seatsInUse = await countSeatsInUse(tx, invite.organizationId);
       if (seatsInUse >= invite.organization.seatLimit) {
         return {
           ok: false,
           status: 403,
-          error: "This organization has reached its seat limit. Ask an owner or admin to free up a seat."
+          error: "This organization has reached its seat limit. Ask an owner to free up a seat."
         };
       }
 

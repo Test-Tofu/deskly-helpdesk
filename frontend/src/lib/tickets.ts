@@ -14,7 +14,8 @@ export interface TicketSummary {
   subject: string;
   status: TicketStatus;
   priority: TicketPriority;
-  createdBy: TicketUser;
+  /** null once the platform admin has deleted the author; the ticket itself stays. */
+  createdBy: TicketUser | null;
   assignedTo: TicketUser | null;
   commentCount: number;
   createdAt: string;
@@ -25,7 +26,8 @@ export interface TicketComment {
   id: string;
   body: string;
   isAiDraft: boolean;
-  author: TicketUser;
+  /** null once the platform admin has deleted the author; the comment itself stays. */
+  author: TicketUser | null;
   createdAt: string;
 }
 

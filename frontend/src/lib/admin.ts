@@ -20,6 +20,7 @@ export interface AdminOrgUser {
   id: string;
   email: string;
   role: OrgRole;
+  suspended: boolean;
   createdAt: string;
   lockedUntil: string | null;
 }
@@ -155,6 +156,7 @@ export interface AdminUserRow {
   id: string;
   email: string;
   role: OrgRole;
+  suspended: boolean;
   createdAt: string;
   lockedUntil: string | null;
   organization: { id: string; name: string; suspended: boolean };
@@ -234,4 +236,22 @@ export async function setSupportMessageResolved(accessToken: string, id: string,
     body: JSON.stringify({ resolved })
   })) as { message: AdminSupportMessage };
   return body.message;
+}
+
+/** Suspend or resume one user. A suspended user is refused at login and on every API call, but keeps their data. */
+export async function setUserSuspension(accessToken: string, orgId: string, userId: string, suspended: boolean): Promise<void> {
+  await authedFetch(`/admin/organizations/${orgId}/users/${userId}/suspension`, accessToken, {
+    method: "PATCH",
+    body: JSON.stringify({ suspended })
+  });
+}
+
+/** Permanently delete a user. Their tickets and comments stay; the author shows as a deleted user. 409 for an organization's only owner. */
+export async function deleteUser(accessToken: string, orgId: string, userId: string): Promise<void> {
+  await authedFetch(`/admin/organizations/${orgId}/users/${userId}`, accessToken, { method: "DELETE" });
+}
+
+/** Cancel a pending invite on an organization's behalf. */
+export async function cancelOrganizationInvite(accessToken: string, orgId: string, inviteId: string): Promise<void> {
+  await authedFetch(`/admin/organizations/${orgId}/invites/${inviteId}`, accessToken, { method: "DELETE" });
 }

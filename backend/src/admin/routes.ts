@@ -8,6 +8,15 @@ import { createInvite, withOrgLock } from "../invites/service.js";
 import { env } from "../env.js";
 import { PLAN_LIMITS } from "../billing/plans.js";
 
+const uuid = z.string().uuid();
+const adminUsersQuerySchema = z.object({
+  q: z.string().trim().max(200).optional(),
+  limit: z.coerce.number().int().positive().max(500).default(200)
+});
+const adminErrorsQuerySchema = z.object({
+  level: z.enum(["error", "warn", "info"]).default("error"),
+  limit: z.coerce.number().int().positive().max(500).default(100)
+});
 const adminSupportQuerySchema = z.object({ status: z.enum(["open", "resolved", "all"]).default("open") });
 
 /**
@@ -57,7 +66,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
     const { id } = req.params as { id: string };
     const org = await rawDb.organization.findUnique({
       where: { id },
-      include: { users: { select: { id: true, email: true, role: true, createdAt: true, lockedUntil: true } } }
+      include: { users: { select: { id: true, email: true, role: true, suspended: true, createdAt: true, lockedUntil: true } } }
     });
     if (!org) {
       return reply.code(404).send({ error: "Organization not found" });
@@ -184,6 +193,102 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
     return reply.send({ user: { id: outcome.updated.id, email: outcome.updated.email, role: outcome.updated.role } });
   });
 
+  // Suspend / resume one user. Works like organization suspension (decision
+  // #11): the account keeps its data, but is refused at login, at refresh and
+  // on every API call (middleware/authenticate.ts) until resumed.
+  app.patch("/admin/organizations/:id/users/:userId/suspension", async (req, reply) => {
+    const params = z.object({ id: uuid, userId: uuid }).safeParse(req.params);
+    const body = z.object({ suspended: z.boolean() }).safeParse(req.body);
+    if (!params.success || !body.success) {
+      return reply.code(400).send({ error: "Invalid input" });
+    }
+    const { id, userId } = params.data;
+
+    const user = await rawDb.user.findFirst({ where: { id: userId, organizationId: id } });
+    if (!user) {
+      return reply.code(404).send({ error: "User not found in this organization" });
+    }
+
+    const updated = await rawDb.user.update({ where: { id: userId }, data: { suspended: body.data.suspended } });
+    if (body.data.suspended) {
+      // End their sessions too, so a refresh token can't outlive the suspension.
+      await rawDb.refreshToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
+    }
+    await recordEvent({
+      level: "info",
+      message: `Platform admin ${body.data.suspended ? "suspended" : "resumed"} user ${updated.email}`,
+      organizationId: id,
+      context: { adminId: req.platformAdmin?.id, userId }
+    });
+    return reply.send({ user: { id: updated.id, email: updated.email, role: updated.role, suspended: updated.suspended } });
+  });
+
+  // Permanently delete one user. Their tickets and comments stay (author
+  // becomes "deleted user"), their sessions are removed with them, and their
+  // seat is freed. An organization must keep at least one owner, enforced
+  // under the same per-organization lock as role changes (same race, same fix).
+  app.delete("/admin/organizations/:id/users/:userId", async (req, reply) => {
+    const params = z.object({ id: uuid, userId: uuid }).safeParse(req.params);
+    if (!params.success) {
+      return reply.code(400).send({ error: "Invalid input" });
+    }
+    const { id, userId } = params.data;
+
+    const outcome = await withOrgLock(id, async (tx) => {
+      const user = await tx.user.findFirst({ where: { id: userId, organizationId: id } });
+      if (!user) {
+        return { ok: false as const, status: 404 as const, error: "User not found in this organization" };
+      }
+      if (user.role === "OWNER") {
+        const otherOwners = await tx.user.count({ where: { organizationId: id, role: "OWNER", id: { not: userId } } });
+        if (otherOwners === 0) {
+          return {
+            ok: false as const,
+            status: 409 as const,
+            error: "This is the organization's only owner. Promote someone else to owner first."
+          };
+        }
+      }
+      await tx.user.delete({ where: { id: userId } });
+      return { ok: true as const, email: user.email };
+    });
+
+    if (!outcome.ok) {
+      return reply.code(outcome.status).send({ error: outcome.error });
+    }
+    await recordEvent({
+      level: "info",
+      message: `Platform admin deleted user ${outcome.email}`,
+      organizationId: id,
+      context: { adminId: req.platformAdmin?.id, userId }
+    });
+    return reply.code(204).send();
+  });
+
+  // Cancel a pending invite on any organization's behalf (the tenant owner
+  // has DELETE /invites/:id for their own). Only a still-pending invite can
+  // be canceled: an accepted one is already a user.
+  app.delete("/admin/organizations/:id/invites/:inviteId", async (req, reply) => {
+    const params = z.object({ id: uuid, inviteId: uuid }).safeParse(req.params);
+    if (!params.success) {
+      return reply.code(400).send({ error: "Invalid input" });
+    }
+    const { id, inviteId } = params.data;
+
+    const invite = await rawDb.invite.findFirst({ where: { id: inviteId, organizationId: id, acceptedAt: null } });
+    if (!invite) {
+      return reply.code(404).send({ error: "Pending invite not found in this organization" });
+    }
+    await rawDb.invite.delete({ where: { id: inviteId } });
+    await recordEvent({
+      level: "info",
+      message: `Platform admin canceled the pending invite for ${invite.email}`,
+      organizationId: id,
+      context: { adminId: req.platformAdmin?.id, inviteId }
+    });
+    return reply.code(204).send();
+  });
+
   const adminCreateInviteSchema = z.object({
     email: z.string().trim().toLowerCase().email().max(254),
     role: z.enum(["OWNER", "AGENT"])
@@ -253,9 +358,11 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
 
   // Feature 6: "users" — every user across every organization, searchable.
   app.get("/admin/users", async (req, reply) => {
-    const query = req.query as { q?: string; limit?: string };
-    const q = query.q?.trim();
-    const take = Math.min(Number(query.limit) || 200, 500);
+    const parsedQuery = adminUsersQuerySchema.safeParse(req.query);
+    if (!parsedQuery.success) {
+      return reply.code(400).send({ error: "Invalid query" });
+    }
+    const { q, limit: take } = parsedQuery.data;
     const users = await rawDb.user.findMany({
       where: q
         ? {
@@ -271,6 +378,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
         id: true,
         email: true,
         role: true,
+        suspended: true,
         createdAt: true,
         lockedUntil: true,
         organization: { select: { id: true, name: true, suspended: true } }
@@ -382,10 +490,13 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
 
   // DoD #18: recent errors and alerts.
   app.get("/admin/errors", async (req, reply) => {
-    const query = req.query as { level?: string; limit?: string };
-    const take = Math.min(Number(query.limit) || 100, 500);
+    const parsedQuery = adminErrorsQuerySchema.safeParse(req.query);
+    if (!parsedQuery.success) {
+      return reply.code(400).send({ error: "Invalid query" });
+    }
+    const { level, limit: take } = parsedQuery.data;
     const errors = await rawDb.auditLog.findMany({
-      where: { level: query.level ?? "error" },
+      where: { level },
       orderBy: { createdAt: "desc" },
       take
     });

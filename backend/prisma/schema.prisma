@@ -113,6 +113,11 @@ model User {
   passwordHash      String
   role              OrgRole   @default(AGENT)
 
+  // Platform-admin-set. A suspended user cannot sign in or use the API
+  // (checked on every request in middleware/authenticate.ts, like
+  // Organization.suspended), but keeps their data and can be resumed.
+  suspended         Boolean   @default(false)
+
   failedLoginCount  Int       @default(0)
   lockedUntil       DateTime?
 
@@ -221,8 +226,11 @@ model Ticket {
   status         TicketStatus @default(OPEN)
   priority       TicketPriority @default(MEDIUM)
 
-  createdByUserId String
-  createdBy       User        @relation("TicketCreatedBy", fields: [createdByUserId], references: [id])
+  // Nullable + SetNull: when the platform admin deletes a user, their
+  // tickets and comments stay (an organization must not lose its history
+  // because someone left); the author just shows as a deleted user.
+  createdByUserId String?
+  createdBy       User?       @relation("TicketCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
 
   // Nullable: an unassigned ticket is a normal, common state (the Jira
   // "unassigned" column), not a data-entry omission. Deliberately set
@@ -249,8 +257,8 @@ model Comment {
   ticketId  String
   ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
 
-  authorUserId String
-  author       User  @relation(fields: [authorUserId], references: [id])
+  authorUserId String?
+  author       User? @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
 
   body      String
   isAiDraft Boolean  @default(false)

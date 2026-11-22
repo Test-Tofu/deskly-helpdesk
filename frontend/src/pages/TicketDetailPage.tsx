@@ -7,6 +7,7 @@ import { TextArea } from "../components/TextArea.js";
 import { Select } from "../components/Select.js";
 import { Alert } from "../components/Alert.js";
 import { Badge } from "../components/Badge.js";
+import { ConfirmDialog } from "../components/ConfirmDialog.js";
 import { dashboardNavItems } from "../components/Sidebar.js";
 import {
   getTicket,
@@ -21,7 +22,10 @@ import {
   type TicketPriority
 } from "../lib/tickets.js";
 import { STATUS_COLUMNS, PRIORITY_ORDER, PRIORITY_LABEL, PRIORITY_BADGE_VARIANT } from "../lib/ticketDisplay.js";
+import { getBillingPlan } from "../lib/billing.js";
 import { loadSession } from "../lib/tokens.js";
+
+const DELETED_USER = "Deleted user";
 
 function initials(email: string): string {
   return email.slice(0, 2).toUpperCase();
@@ -40,6 +44,7 @@ export function TicketDetailPage() {
   const [isDrafting, setIsDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
   const [draftUsage, setDraftUsage] = useState<{ used: number; limit: number } | null>(null);
+  const [isDraftConfirmOpen, setIsDraftConfirmOpen] = useState(false);
 
   const load = useCallback(() => {
     if (!id) return;
@@ -78,8 +83,21 @@ export function TicketDetailPage() {
 
   // The draft only fills the comment box. A person reads and edits it, and
   // nothing is posted until they press Comment. Existing text is kept.
+  // Each draft spends one of the organization's monthly drafts and sends this
+  // ticket's text to the AI provider, so ask first. The usage line is a
+  // best-effort fetch: the dialog works without it.
+  function openDraftConfirm() {
+    setIsDraftConfirmOpen(true);
+    getBillingPlan(accessToken)
+      .then((plan) => setDraftUsage({ used: plan.aiDraftsUsedThisMonth, limit: plan.aiDraftLimit }))
+      .catch(() => {
+        // Not fatal: confirm without the usage numbers.
+      });
+  }
+
   async function handleDraft() {
     if (!id) return;
+    setIsDraftConfirmOpen(false);
     setIsDrafting(true);
     setDraftError(null);
     try {
@@ -158,11 +176,11 @@ export function TicketDetailPage() {
                 {ticket.comments.map((comment) => (
                   <div key={comment.id} className="flex gap-3">
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-deskly-100 text-xs font-semibold text-deskly-700">
-                      {initials(comment.author.email)}
+                      {initials(comment.author?.email ?? DELETED_USER)}
                     </span>
                     <div className="flex-1 rounded-lg bg-slate-50 px-3 py-2">
                       <div className="flex items-center justify-between">
-                        <span className="text-sm font-medium text-slate-700">{comment.author.email}</span>
+                        <span className="text-sm font-medium text-slate-700">{comment.author?.email ?? DELETED_USER}</span>
                         <span className="text-xs text-slate-400">{new Date(comment.createdAt).toLocaleString()}</span>
                       </div>
                       <p className="mt-1 whitespace-pre-wrap text-base leading-relaxed text-slate-700">{comment.body}</p>
@@ -184,7 +202,7 @@ export function TicketDetailPage() {
                 {draftError ? <Alert variant="error">{draftError}</Alert> : null}
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <Button type="button" variant="secondary" isLoading={isDrafting} onClick={() => void handleDraft()}>
+                    <Button type="button" variant="secondary" isLoading={isDrafting} onClick={openDraftConfirm}>
                       Draft reply with AI
                     </Button>
                     {draftUsage ? (
@@ -239,7 +257,7 @@ export function TicketDetailPage() {
             <dl className="mt-2 flex flex-col gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500">
               <div className="flex justify-between">
                 <dt>Created by</dt>
-                <dd className="font-medium text-slate-700">{ticket.createdBy.email}</dd>
+                <dd className="font-medium text-slate-700">{ticket.createdBy?.email ?? DELETED_USER}</dd>
               </div>
               <div className="flex justify-between">
                 <dt>Created</dt>
@@ -253,6 +271,24 @@ export function TicketDetailPage() {
           </div>
         </div>
       )}
+
+      {isDraftConfirmOpen ? (
+        <ConfirmDialog
+          title="Draft a reply with AI?"
+          confirmLabel="Draft reply"
+          onConfirm={() => void handleDraft()}
+          onCancel={() => setIsDraftConfirmOpen(false)}
+        >
+          <p>
+            The AI will write a suggested reply to this ticket. The ticket&rsquo;s subject, description and comments are sent to the AI
+            provider to do this. Nothing is posted: you review and edit the draft first.
+          </p>
+          <p className="mt-3 font-medium text-slate-700">
+            This uses 1 of your organization&rsquo;s monthly AI drafts
+            {draftUsage ? ` (${draftUsage.used} of ${draftUsage.limit} used so far)` : ""}.
+          </p>
+        </ConfirmDialog>
+      ) : null}
     </AppShell>
   );
 }

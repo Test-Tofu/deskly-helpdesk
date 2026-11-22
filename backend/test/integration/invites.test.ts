@@ -84,51 +84,62 @@ describe("POST /invites", () => {
     expect(stored?.role).toBe("AGENT");
   });
 
-  it("is refused once the organization is at its seat limit (default 3: the owner + 2 invites)", async () => {
+  // A seat is an ACTIVE USER. A pending invite is not a person using the
+  // product and must not hold one (an org with 2 users and 1 pending invite
+  // used to look full at 3 seats and blocked the admin from adding a user).
+  it("pending invites do not count as seats: 2 users + 1 pending invite can still invite (regression)", async () => {
     const owner = await signupAndLogin("owner6@a.test", "Org A6");
+    await addAgent(owner.organization.id, "agent6@a.test"); // 2 active users, default limit 3
     const first = await sendInvite(owner.accessToken, "one6@a.test");
     expect(first.statusCode).toBe(201);
-    const second = await sendInvite(owner.accessToken, "two6@a.test");
-    expect(second.statusCode).toBe(201);
 
-    // Owner (1) + 2 pending invites = 3, the default seatLimit. A third is refused.
-    const third = await sendInvite(owner.accessToken, "three6@a.test");
-    expect(third.statusCode).toBe(403);
-    expect(third.json().error).toMatch(/seat limit/i);
+    const second = await sendInvite(owner.accessToken, "two6@a.test"); // 2 users + 1 pending: NOT full
+    expect(second.statusCode).toBe(201);
+  });
+
+  it("is refused once ACTIVE users fill the seat limit (nobody could join)", async () => {
+    const owner = await signupAndLogin("owner6b@a.test", "Org A6b");
+    await addAgent(owner.organization.id, "a1@a.test");
+    await addAgent(owner.organization.id, "a2@a.test"); // 3 users = the default limit
+
+    const res = await sendInvite(owner.accessToken, "toomany6b@a.test");
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toMatch(/seat limit/i);
   });
 
   it("raising seatLimit frees up room for another invite", async () => {
     const owner = await signupAndLogin("owner7@a.test", "Org A7");
-    await sendInvite(owner.accessToken, "one7@a.test");
-    await sendInvite(owner.accessToken, "two7@a.test");
+    await addAgent(owner.organization.id, "a1-7@a.test");
+    await addAgent(owner.organization.id, "a2-7@a.test");
+    expect((await sendInvite(owner.accessToken, "blocked7@a.test")).statusCode).toBe(403);
     await rawDb.organization.update({ where: { id: owner.organization.id }, data: { seatLimit: 10 } });
 
     const res = await sendInvite(owner.accessToken, "three7@a.test");
     expect(res.statusCode).toBe(201);
   });
 
-  it("never oversells seats under concurrent invite creation (race condition regression)", async () => {
-    // seatLimit=2: owner already fills one, leaving exactly one seat open.
+  it("never oversells seats when several pending invites are accepted at once (race condition regression)", async () => {
+    // Pending invites hold no seat, so the cap is enforced at ACCEPT time,
+    // under the per-organization lock. Four invitees race for ONE open seat.
     const owner = await signupAndLogin("owner18@a.test", "Org A18");
-    await rawDb.organization.update({ where: { id: owner.organization.id }, data: { seatLimit: 2 } });
+    await rawDb.organization.update({ where: { id: owner.organization.id }, data: { seatLimit: 10 } });
+    const tokens: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const res = await sendInvite(owner.accessToken, `race18-${i}@a.test`);
+      expect(res.statusCode).toBe(201);
+      tokens.push(new URL(res.json().devInviteLink).searchParams.get("token")!);
+    }
+    await rawDb.organization.update({ where: { id: owner.organization.id }, data: { seatLimit: 2 } }); // owner + exactly one open seat
 
-    // Fire five concurrent invite requests at that one remaining seat. A
-    // naive check-then-act (read seatsInUse, then create) lets several of
-    // these race past the check before any of them commits. The fix
-    // serializes the whole check+create per organization behind a
-    // Postgres advisory lock (src/invites/routes.ts withOrgLock) — exactly
-    // one should succeed.
     const results = await Promise.all(
-      Array.from({ length: 5 }, (_, i) => sendInvite(owner.accessToken, `race18-${i}@a.test`))
+      tokens.map((token, i) =>
+        app.inject({ method: "POST", url: "/invites/accept", payload: { token, password: `Race-Password-${i}-Xx9` } })
+      )
     );
 
-    const succeeded = results.filter((r) => r.statusCode === 201);
-    const refused = results.filter((r) => r.statusCode === 403);
-    expect(succeeded).toHaveLength(1);
-    expect(refused).toHaveLength(4);
-
-    const invites = await rawDb.invite.findMany({ where: { organizationId: owner.organization.id } });
-    expect(invites).toHaveLength(1);
+    expect(results.filter((r) => r.statusCode === 201)).toHaveLength(1);
+    expect(results.filter((r) => r.statusCode === 403)).toHaveLength(3);
+    expect(await rawDb.user.count({ where: { organizationId: owner.organization.id } })).toBe(2);
   });
 
   it("never creates two pending invites for the same email under concurrent requests (race condition regression)", async () => {
@@ -194,13 +205,10 @@ describe("GET /invites and DELETE /invites/:id", () => {
     expect(res.json().invites[0].email).toBe("pending11@a.test");
   });
 
-  it("revoking an invite frees its seat for a new one", async () => {
+  it("a revoked invite disappears from the pending list and can no longer be accepted", async () => {
     const owner = await signupAndLogin("owner12@a.test", "Org A12");
     const invite = await sendInvite(owner.accessToken, "one12@a.test");
-    await sendInvite(owner.accessToken, "two12@a.test");
-    // Org is now at its 3-seat limit (owner + 2 pending invites).
-    const blocked = await sendInvite(owner.accessToken, "three12@a.test");
-    expect(blocked.statusCode).toBe(403);
+    const token = new URL(invite.json().devInviteLink).searchParams.get("token")!;
 
     const revoke = await app.inject({
       method: "DELETE",
@@ -209,8 +217,10 @@ describe("GET /invites and DELETE /invites/:id", () => {
     });
     expect(revoke.statusCode).toBe(204);
 
-    const res = await sendInvite(owner.accessToken, "three12@a.test");
-    expect(res.statusCode).toBe(201);
+    const list = await app.inject({ method: "GET", url: "/invites", headers: authHeader(owner.accessToken) });
+    expect(list.json().invites).toHaveLength(0);
+    const accept = await app.inject({ method: "POST", url: "/invites/accept", payload: { token, password: "Some-Password-9-Xx" } });
+    expect(accept.statusCode).toBe(404);
   });
 });
 
@@ -269,16 +279,10 @@ describe("GET /invites/by-token/:token and POST /invites/accept", () => {
     expect(reuse.statusCode).toBe(404);
   });
 
-  it("accepting the invite that fills the LAST seat succeeds (its own reserved seat isn't double-counted against itself)", async () => {
+  it("accepting the invite that fills the LAST seat succeeds", async () => {
     const owner = await signupAndLogin("owner17@a.test", "Org A17");
-    // Default seatLimit is 3. Owner (1) + this invite reserves the 2nd seat
-    // at send time. A naive accept-time check that recounts this same
-    // invite as "still pending" while also checking whether accepting it
-    // fits would see 1 user + 1 pending = 2, and then STILL count it
-    // pending after exclusion is missing, wrongly blocking the very invite
-    // that was already approved to send.
+    await rawDb.organization.update({ where: { id: owner.organization.id }, data: { seatLimit: 2 } }); // owner + one open seat
     const token = await createInviteAndGetToken(owner.accessToken, "invitee17@a.test");
-    await sendInvite(owner.accessToken, "two17@a.test"); // now at the 3-seat limit
 
     const accept = await app.inject({
       method: "POST",

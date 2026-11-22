@@ -153,6 +153,12 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(401).send({ error: GENERIC_LOGIN_ERROR });
       }
 
+      // Checked only AFTER the password is correct, so "this account is
+      // suspended" never confirms to a stranger that an email has an account.
+      if (user.suspended) {
+        return reply.code(403).send({ error: "This account is suspended" });
+      }
+
       await rawDb.user.update({ where: { id: user.id }, data: clearLockout() });
 
       const accessToken = signTenantAccessToken({ sub: user.id, orgId: user.organizationId, role: user.role });
@@ -189,8 +195,14 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const user = await rawDb.user.findUnique({ where: { id: subjectUserId }, include: { organization: true } });
-    if (!user || user.organization.suspended) {
+    if (!user) {
+      return reply.code(401).send({ error: "Invalid or expired refresh token" });
+    }
+    if (user.organization.suspended) {
       return reply.code(403).send({ error: "This organization is suspended" });
+    }
+    if (user.suspended) {
+      return reply.code(403).send({ error: "This account is suspended" });
     }
 
     // Rotation: revoke the presented token and issue a new one. A reused

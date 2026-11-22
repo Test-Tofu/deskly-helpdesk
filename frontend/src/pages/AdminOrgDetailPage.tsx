@@ -7,6 +7,7 @@ import { Button } from "../components/Button.js";
 import { Alert } from "../components/Alert.js";
 import { Badge } from "../components/Badge.js";
 import { Modal } from "../components/Modal.js";
+import { ConfirmDialog } from "../components/ConfirmDialog.js";
 import { TextField } from "../components/TextField.js";
 import { AdminCreateUserForm } from "../components/AdminCreateUserForm.js";
 import { adminNavItems } from "../components/Sidebar.js";
@@ -16,9 +17,13 @@ import {
   setOrganizationSuspension,
   setOrganizationPlan,
   changeUserRole,
+  setUserSuspension,
+  deleteUser,
+  cancelOrganizationInvite,
   listOrganizationInvites,
   ApiError,
   type AdminOrganizationDetail,
+  type AdminOrgUser,
   type AdminInvite,
   type OrgRole
 } from "../lib/admin.js";
@@ -55,6 +60,8 @@ export function AdminOrgDetailPage() {
   const [aiDraftLimitInput, setAiDraftLimitInput] = useState("");
   const [isSavingLimits, setIsSavingLimits] = useState(false);
   const [isTogglingSuspension, setIsTogglingSuspension] = useState(false);
+  const [userToDelete, setUserToDelete] = useState<AdminOrgUser | null>(null);
+  const [isDeletingUser, setIsDeletingUser] = useState(false);
 
   const load = useCallback(() => {
     if (!id) return;
@@ -87,6 +94,44 @@ export function AdminOrgDetailPage() {
       load();
     } catch (err) {
       setError(describeError(err, "Could not change that user's role."));
+    }
+  }
+
+  async function handleToggleUserSuspension(user: AdminOrgUser) {
+    if (!id) return;
+    setError(null);
+    try {
+      await setUserSuspension(accessToken, id, user.id, !user.suspended);
+      load();
+    } catch (err) {
+      setError(describeError(err, "Could not change that user's suspension."));
+    }
+  }
+
+  async function handleConfirmDeleteUser() {
+    if (!id || !userToDelete) return;
+    setIsDeletingUser(true);
+    setError(null);
+    try {
+      await deleteUser(accessToken, id, userToDelete.id);
+      setUserToDelete(null);
+      load();
+    } catch (err) {
+      setUserToDelete(null);
+      setError(describeError(err, "Could not delete that user."));
+    } finally {
+      setIsDeletingUser(false);
+    }
+  }
+
+  async function handleCancelInvite(inviteId: string) {
+    if (!id) return;
+    setError(null);
+    try {
+      await cancelOrganizationInvite(accessToken, id, inviteId);
+      load();
+    } catch (err) {
+      setError(describeError(err, "Could not cancel that invite."));
     }
   }
 
@@ -197,6 +242,8 @@ export function AdminOrgDetailPage() {
                     <tr>
                       <th className="px-5 py-3">Email</th>
                       <th className="px-5 py-3">Role</th>
+                      <th className="px-5 py-3">Status</th>
+                      <th className="px-5 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -214,11 +261,34 @@ export function AdminOrgDetailPage() {
                             <option value="AGENT">Agent</option>
                           </select>
                         </td>
+                        <td className="px-5 py-3">
+                          {user.suspended ? <Badge variant="danger">Suspended</Badge> : <Badge variant="success">Active</Badge>}
+                        </td>
+                        <td className="px-5 py-3">
+                          <div className="flex justify-end gap-2">
+                            <Button
+                              variant="secondary"
+                              className="px-3 py-1.5"
+                              aria-label={`${user.suspended ? "Resume" : "Suspend"} ${user.email}`}
+                              onClick={() => void handleToggleUserSuspension(user)}
+                            >
+                              {user.suspended ? "Resume" : "Suspend"}
+                            </Button>
+                            <Button
+                              variant="danger"
+                              className="px-3 py-1.5"
+                              aria-label={`Delete ${user.email}`}
+                              onClick={() => setUserToDelete(user)}
+                            >
+                              Delete
+                            </Button>
+                          </div>
+                        </td>
                       </tr>
                     ))}
                     {org.users.length === 0 ? (
                       <tr>
-                        <td colSpan={2} className="px-5 py-6 text-center text-slate-400">
+                        <td colSpan={4} className="px-5 py-6 text-center text-slate-400">
                           No users yet.
                         </td>
                       </tr>
@@ -237,6 +307,7 @@ export function AdminOrgDetailPage() {
                       <th className="px-5 py-3">Email</th>
                       <th className="px-5 py-3">Role</th>
                       <th className="px-5 py-3">Status</th>
+                      <th className="px-5 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -249,11 +320,21 @@ export function AdminOrgDetailPage() {
                         <td className="px-5 py-3">
                           {invite.expired ? <Badge variant="warning">Expired</Badge> : <Badge variant="success">Pending</Badge>}
                         </td>
+                        <td className="px-5 py-3 text-right">
+                          <Button
+                            variant="secondary"
+                            className="px-3 py-1.5"
+                            aria-label={`Cancel invite for ${invite.email}`}
+                            onClick={() => void handleCancelInvite(invite.id)}
+                          >
+                            Cancel invite
+                          </Button>
+                        </td>
                       </tr>
                     ))}
                     {invites.length === 0 ? (
                       <tr>
-                        <td colSpan={3} className="px-5 py-6 text-center text-slate-400">
+                        <td colSpan={4} className="px-5 py-6 text-center text-slate-400">
                           No pending invites.
                         </td>
                       </tr>
@@ -322,6 +403,22 @@ export function AdminOrgDetailPage() {
           </div>
         </>
       )}
+
+      {userToDelete ? (
+        <ConfirmDialog
+          title="Delete user"
+          confirmLabel="Delete user"
+          variant="danger"
+          isLoading={isDeletingUser}
+          onConfirm={() => void handleConfirmDeleteUser()}
+          onCancel={() => setUserToDelete(null)}
+        >
+          <p>
+            Permanently delete <strong className="text-slate-900">{userToDelete.email}</strong>? They will be signed out at once and
+            their seat is freed. Tickets and comments they wrote stay, shown as a deleted user. This cannot be undone.
+          </p>
+        </ConfirmDialog>
+      ) : null}
 
       {isCreateOpen && id ? (
         <Modal title="Create user" onClose={() => setIsCreateOpen(false)}>

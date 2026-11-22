@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { AuthProvider } from "../context/AuthContext.js";
@@ -7,6 +7,7 @@ import { TicketDetailPage } from "./TicketDetailPage.js";
 import { saveSession } from "../lib/tokens.js";
 import * as api from "../lib/api.js";
 import * as tickets from "../lib/tickets.js";
+import * as billing from "../lib/billing.js";
 
 vi.mock("../lib/api.js", async () => {
   const actual = await vi.importActual<typeof api>("../lib/api.js");
@@ -17,6 +18,20 @@ vi.mock("../lib/tickets.js", async () => {
   const actual = await vi.importActual<typeof tickets>("../lib/tickets.js");
   return { ...actual, getTicket: vi.fn(), updateTicket: vi.fn(), addComment: vi.fn(), listAssignableUsers: vi.fn(), generateDraft: vi.fn() };
 });
+
+vi.mock("../lib/billing.js", async () => {
+  const actual = await vi.importActual<typeof billing>("../lib/billing.js");
+  return { ...actual, getBillingPlan: vi.fn() };
+});
+
+type User = ReturnType<typeof userEvent.setup>;
+
+/** Opens the draft confirmation and confirms it. */
+async function draftAndConfirm(user: User) {
+  await user.click(screen.getByRole("button", { name: /draft reply with ai/i }));
+  const dialog = await screen.findByRole("dialog", { name: /draft a reply with ai/i });
+  await user.click(within(dialog).getByRole("button", { name: /^draft reply$/i }));
+}
 
 function renderDetail(id = "t1") {
   return render(
@@ -57,6 +72,14 @@ describe("<TicketDetailPage />", () => {
     vi.mocked(tickets.updateTicket).mockReset();
     vi.mocked(tickets.addComment).mockReset();
     vi.mocked(tickets.generateDraft).mockReset();
+    vi.mocked(billing.getBillingPlan).mockReset().mockResolvedValue({
+      plan: "FREE",
+      subscriptionStatus: "ACTIVE",
+      seatLimit: 3,
+      seatsUsed: 1,
+      aiDraftLimit: 50,
+      aiDraftsUsedThisMonth: 12
+    });
     vi.mocked(tickets.listAssignableUsers).mockReset().mockResolvedValue([]);
   });
 
@@ -191,6 +214,79 @@ describe("<TicketDetailPage />", () => {
     expect(tickets.addComment).toHaveBeenCalledWith("a", "t1", "New comment");
   });
 
+  describe("the AI draft confirmation", () => {
+    it("asks first: opening it calls nothing, and it shows how many drafts the organization has used", async () => {
+      vi.mocked(tickets.getTicket).mockResolvedValue(sampleDetail());
+      renderDetail();
+      await screen.findByText("Order never arrived");
+      const user = userEvent.setup();
+
+      await user.click(screen.getByRole("button", { name: /draft reply with ai/i }));
+
+      const dialog = await screen.findByRole("dialog", { name: /draft a reply with ai/i });
+      expect(await within(dialog).findByText(/12 of 50 used so far/)).toBeInTheDocument();
+      expect(within(dialog).getByText(/sent to the AI provider/i)).toBeInTheDocument();
+      expect(tickets.generateDraft).not.toHaveBeenCalled();
+    });
+
+    it("Cancel closes it without drafting or spending a draft", async () => {
+      vi.mocked(tickets.getTicket).mockResolvedValue(sampleDetail());
+      renderDetail();
+      await screen.findByText("Order never arrived");
+      const user = userEvent.setup();
+
+      await user.click(screen.getByRole("button", { name: /draft reply with ai/i }));
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /^cancel$/i }));
+
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(tickets.generateDraft).not.toHaveBeenCalled();
+    });
+
+    it("Escape closes it without drafting", async () => {
+      vi.mocked(tickets.getTicket).mockResolvedValue(sampleDetail());
+      renderDetail();
+      await screen.findByText("Order never arrived");
+      const user = userEvent.setup();
+
+      await user.click(screen.getByRole("button", { name: /draft reply with ai/i }));
+      await screen.findByRole("dialog");
+      await user.keyboard("{Escape}");
+
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(tickets.generateDraft).not.toHaveBeenCalled();
+    });
+
+    it("still confirms (without the usage numbers) when the usage lookup fails", async () => {
+      vi.mocked(tickets.getTicket).mockResolvedValue(sampleDetail());
+      vi.mocked(billing.getBillingPlan).mockRejectedValue(new Error("down"));
+      vi.mocked(tickets.generateDraft).mockResolvedValue({ draft: "Hello.", used: 1, limit: 50 });
+      renderDetail();
+      await screen.findByText("Order never arrived");
+      const user = userEvent.setup();
+
+      await user.click(screen.getByRole("button", { name: /draft reply with ai/i }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText(/uses 1 of your organization/i)).toBeInTheDocument();
+      expect(within(dialog).queryByText(/used so far/)).not.toBeInTheDocument();
+      await user.click(within(dialog).getByRole("button", { name: /^draft reply$/i }));
+
+      await waitFor(() => expect(tickets.generateDraft).toHaveBeenCalledWith("a", "t1"));
+    });
+  });
+
+  it("shows 'Deleted user' for a comment author and a ticket creator who were deleted", async () => {
+    vi.mocked(tickets.getTicket).mockResolvedValue(
+      sampleDetail({
+        createdBy: null,
+        comments: [{ id: "c1", body: "Old comment", isAiDraft: false, author: null, createdAt: "2026-01-01T00:00:00.000Z" }]
+      })
+    );
+    renderDetail();
+
+    expect(await screen.findByText("Old comment")).toBeInTheDocument();
+    expect(screen.getAllByText("Deleted user")).toHaveLength(2); // comment author + "Created by"
+  });
+
   it("Draft reply fills the comment box and shows usage, without posting anything", async () => {
     vi.mocked(tickets.getTicket).mockResolvedValue(sampleDetail());
     vi.mocked(tickets.generateDraft).mockResolvedValue({ draft: "Sorry about that, we are checking.", used: 3, limit: 50 });
@@ -198,7 +294,7 @@ describe("<TicketDetailPage />", () => {
     renderDetail();
     await screen.findByText("Order never arrived");
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /draft reply with ai/i }));
+    await draftAndConfirm(user);
 
     await waitFor(() => expect(screen.getByLabelText(/add a comment/i)).toHaveValue("Sorry about that, we are checking."));
     expect(tickets.generateDraft).toHaveBeenCalledWith("a", "t1");
@@ -214,7 +310,7 @@ describe("<TicketDetailPage />", () => {
     await screen.findByText("Order never arrived");
     const user = userEvent.setup();
     await user.type(screen.getByLabelText(/add a comment/i), "My own note");
-    await user.click(screen.getByRole("button", { name: /draft reply with ai/i }));
+    await draftAndConfirm(user);
 
     await waitFor(() => expect(screen.getByLabelText(/add a comment/i)).toHaveValue("My own note\n\nSuggested text."));
   });
@@ -226,7 +322,7 @@ describe("<TicketDetailPage />", () => {
     renderDetail();
     await screen.findByText("Order never arrived");
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /draft reply with ai/i }));
+    await draftAndConfirm(user);
 
     expect(await screen.findByText(/used all 50 AI drafts/)).toBeInTheDocument();
     expect(screen.getByLabelText(/add a comment/i)).toHaveValue("");
