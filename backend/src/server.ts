@@ -28,8 +28,8 @@ async function main(): Promise<void> {
     });
   }
 
-  await app.listen({ port: env.PORT, host: "0.0.0.0" });
-  logger.info({ port: env.PORT }, "Deskly backend listening");
+  await app.listen({ port: env.PORT, host: env.HOST });
+  logger.info({ host: env.HOST, port: env.PORT }, "Deskly backend listening");
 }
 
 main().catch((err) => {

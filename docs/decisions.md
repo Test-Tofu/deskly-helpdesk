@@ -864,3 +864,29 @@ The brief says to use agents and to show how, so this is the honest account.
 - **The AI inside the product is not an agent.** The AI draft feature is a single,
   bounded model call per click, behind quota, with ticket text treated as
   untrusted. It cannot take actions.
+
+## 21. How the backend is hosted
+
+A single Ubuntu droplet: nginx terminates HTTPS, pm2 runs the Node process, and
+Postgres runs in a Docker container on the same machine. The hostname is a free
+`<ip>.sslip.io` name with a Let's Encrypt certificate, so there is no domain to
+buy and no DNS to configure. Deploys are a CI job that SSHes in and runs one
+script (`scripts/deploy-backend.sh`); the first-time setup is one script
+(`scripts/bootstrap-droplet.sh`). Details and the verification status are in
+`docs/deploy.md`.
+
+- **Secrets stay on the droplet.** The deploy never writes `.env`, so CI holds
+  only an SSH key. Ruled out: CI writing every secret (Stripe, Gemini, JWT,
+  Sentry) to the server on each run, which widens what a leaked CI token exposes.
+- **Loopback only.** The API binds `127.0.0.1` and Postgres is published on
+  `127.0.0.1:5442`, so nginx is the only thing facing the internet. Postgres is on
+  an unusual port so it cannot collide with another database on a shared droplet.
+- **A bug the proxy would have caused, found before deploying.** Behind nginx
+  every request reaches Node from 127.0.0.1, so the IP-keyed rate limiter would
+  have put all visitors in one bucket. The backend now trusts exactly one proxy
+  hop (`TRUST_PROXY=1`) and nginx overwrites `X-Forwarded-For`, so the header
+  cannot be forged. It is a hop count rather than `true` for that reason.
+- **Honest cost note.** A droplet is not free hosting, so this choice does not
+  meet the brief's free-hosting preference. Ruled out for now: a free-tier PaaS
+  (Render, Fly.io), which sleeps or limits the database and would need a hosted
+  Postgres.

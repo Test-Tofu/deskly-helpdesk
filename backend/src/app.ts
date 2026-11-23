@@ -16,8 +16,15 @@ import { rawDb } from "./db.js";
 import { redactUrl } from "./lib/logger.js";
 import { captureServerError } from "./lib/sentry.js";
 
-export async function buildApp(): Promise<FastifyInstance> {
+export async function buildApp(options: { trustProxyHops?: number } = {}): Promise<FastifyInstance> {
+  const trustProxyHops = options.trustProxyHops ?? env.TRUST_PROXY;
+  // A function, because the typings do not accept a bare hop count. Same
+  // meaning as the number form: trust the first N hops from the socket.
+  const trustProxy = trustProxyHops > 0 ? (_addr: string, hop: number) => hop < trustProxyHops : false;
   const app = Fastify({
+    // request.ip feeds the rate limiter. Behind nginx without this every
+    // visitor would share 127.0.0.1 and one noisy client would lock out all.
+    trustProxy,
     // Fastify builds its own pino instance from this config, rather than
     // taking src/lib/logger.ts's instance directly, to avoid depending on
     // a Fastify-version-specific "bring your own logger instance" API.

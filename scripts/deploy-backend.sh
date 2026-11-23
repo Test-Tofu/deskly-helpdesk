@@ -10,6 +10,11 @@ echo "==> Pulling main"
 git fetch --quiet origin main
 git merge --ff-only origin/main   # refuses (and stops the deploy) if the droplet checkout has diverged
 
+echo "==> Database container"
+# Idempotent: starts Postgres if it is down, no-op if it is already up.
+# --wait blocks until the healthcheck passes, so migrations never race the db.
+docker compose -f docker-compose.prod.yml up -d --wait
+
 echo "==> Installing dependencies"
 npm ci
 

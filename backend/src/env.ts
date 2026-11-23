@@ -6,6 +6,14 @@ import { z } from "zod";
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(4000),
+  // Interface to bind. Behind nginx on the droplet set HOST=127.0.0.1 so the
+  // API is reachable only through the proxy and never directly on :4000.
+  HOST: z.string().min(1).default("0.0.0.0"),
+  // How many reverse proxies sit in front (0 = none, 1 = nginx). The client
+  // IP that rate limiting and lockout key on is read from X-Forwarded-For only
+  // when this is above 0, and only from the right-hand end, so a caller cannot
+  // forge it. A hop COUNT, never "true": "true" would trust a forged header.
+  TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(0),
 
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
 

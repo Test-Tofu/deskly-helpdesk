@@ -1,0 +1,33 @@
+# Production Postgres for the droplet. Run by scripts/deploy-backend.sh:
+#   docker compose -f docker-compose.prod.yml up -d --wait
+#
+# Reads POSTGRES_PASSWORD from the repo-root .env on the droplet (gitignored,
+# created by scripts/bootstrap-droplet.sh). No default password on purpose: an
+# unset one makes compose refuse to start instead of running with a guessable one.
+#
+# Bound to 127.0.0.1 only, so the database is never reachable from the
+# internet, and on port 5442 so it cannot collide with another Postgres that
+# already runs on the same droplet.
+name: deskly-prod
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: deskly-postgres-prod
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: deskly
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in the repo-root .env}
+      POSTGRES_DB: deskly
+    ports:
+      - "127.0.0.1:5442:5432"
+    volumes:
+      - deskly_prod_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U deskly -d deskly"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  deskly_prod_pgdata:

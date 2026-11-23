@@ -1,0 +1,26 @@
+# Rendered by scripts/bootstrap-droplet.sh (envsubst), then certbot adds the
+# HTTPS server block and the redirect. Its own file, so it never touches any
+# other site already on this nginx. Matches by name only (no default_server).
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${API_HOST};
+
+    # Stripe webhook bodies and ticket text are small. Anything bigger is abuse.
+    client_max_body_size 1m;
+
+    location / {
+        proxy_pass http://127.0.0.1:${APP_PORT};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        # OVERWRITE, never append: the backend trusts exactly one hop
+        # (TRUST_PROXY=1) and reads the client IP from this header, so a
+        # caller-supplied X-Forwarded-For must not survive to the app.
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # The AI draft call can take a while; the app times out first (see
+        # backend/src/ai/provider.ts), nginx should not cut it off earlier.
+        proxy_read_timeout 60s;
+    }
+}

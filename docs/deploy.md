@@ -1,33 +1,82 @@
 # Deploying Deskly
 
-Backend on a DigitalOcean droplet, frontend on Vercel. CI (`.github/workflows/ci.yml`)
-deploys both, only on a push to `main`, and only after the backend and frontend
-check jobs pass. Until the secrets below exist, the deploy jobs skip themselves
-with a notice and the pipeline stays green.
+Backend on a DigitalOcean (Ubuntu) droplet behind nginx, with HTTPS from a free
+`<ip>.sslip.io` hostname. Postgres in a Docker container on the same droplet.
+Frontend on Vercel. CI (`.github/workflows/ci.yml`) deploys both, only on a push
+to `main`, and only after the backend and frontend check jobs pass. Until the
+secrets below exist, the deploy jobs skip themselves with a notice and the
+pipeline stays green.
+
+```
+browser -> Vercel (frontend)
+        -> https://<ip>.sslip.io -> nginx :443 -> 127.0.0.1:4000 (pm2: node)
+                                                      -> 127.0.0.1:5442 (docker: postgres)
+```
+
+Only nginx faces the internet. The API (`HOST=127.0.0.1`) and the database
+(published on `127.0.0.1:5442` only) are loopback-only, so neither is reachable
+except through nginx. Postgres uses port 5442 so it cannot collide with another
+Postgres already on the droplet.
 
 ## One-time: droplet (backend)
 
-1. Install Node 22, git, pm2 (`npm i -g pm2`), and Postgres access (the Docker
-   Postgres from `docker-compose.yml`, or a managed database).
-2. Clone the repo to `/opt/deskly` as the deploy user.
-3. Create `/opt/deskly/backend/.env` from `backend/.env.example`:
-   `NODE_ENV=production`, a real `DATABASE_URL`, four distinct JWT secrets
-   (`openssl rand -base64 48` x4), `CORS_ORIGIN=https://<your-vercel-domain>`,
-   `GEMINI_API_KEY`, the three `STRIPE_*` values, and `SENTRY_DSN` (plus
-   `SENTRY_ENVIRONMENT=production`).
-4. First run by hand: `bash scripts/deploy-backend.sh`, then `pm2 startup` and
-   `pm2 save` so it survives a reboot.
-5. Put HTTPS in front of port 4000 (Caddy or nginx + certbot). The browser will
-   not call an `http://` API from an `https://` Vercel site.
-6. Create the first platform admin: `npm run prisma:seed --workspace backend`
-   (see `prisma/seed.ts`), then change its password from Settings.
+SSH in as a normal user with sudo (not root), then:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/<owner>/<repo>/main/scripts/bootstrap-droplet.sh
+REPO_URL=https://github.com/<owner>/<repo>.git LE_EMAIL=you@example.com bash bootstrap-droplet.sh
+```
+
+(For a private repo, `scp` the script and use an SSH deploy-key `REPO_URL`.)
+
+It installs Docker, Node 22, pm2, nginx and certbot; clones to `/opt/deskly`;
+writes an nginx site for `<ip-with-dashes>.sslip.io`; gets a Let's Encrypt
+certificate; and creates the two env files **only if missing**:
+
+- `/opt/deskly/.env`: `POSTGRES_PASSWORD`, generated.
+- `/opt/deskly/backend/.env`: production settings, the database URL and four
+  fresh JWT secrets, generated.
+
+It is safe to re-run. It never edits another nginx site, never touches the
+firewall, never overwrites an env file. If it adds you to the `docker` group it
+stops and asks you to log in again, then re-run it.
+
+It then stops, on purpose, until you edit `backend/.env`:
+
+- `CORS_ORIGIN=https://<your-vercel-domain>`
+- `GEMINI_API_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID_PRO`
+- `SENTRY_DSN`
+
+Then run `bash /opt/deskly/scripts/deploy-backend.sh`, and once it says
+`healthy`: `pm2 save` and `sudo env PATH=$PATH pm2 startup systemd -u $USER --hp $HOME`
+so it survives a reboot.
+
+Create the first platform admin: `npm run prisma:seed --workspace backend`
+(see `prisma/seed.ts`), then change its password from Settings.
+
+**Stripe webhook:** in the Stripe dashboard (test mode) add an endpoint
+`https://<ip-with-dashes>.sslip.io/billing/webhook` for exactly these three events:
+`checkout.session.completed`, `customer.subscription.updated` and
+`customer.subscription.deleted`. Put its signing secret in `STRIPE_WEBHOOK_SECRET`.
+(`stripe listen` is only for local development.)
+
+## What each deploy does (`scripts/deploy-backend.sh`, run by CI over SSH)
+
+1. `git merge --ff-only origin/main` (stops if the droplet checkout diverged).
+2. `docker compose -f docker-compose.prod.yml up -d --wait` (Postgres up and healthy).
+3. `npm ci`, `prisma migrate deploy`, `prisma generate`, `npm run build`.
+4. `pm2 restart deskly-backend --update-env` (starts it on the first run).
+5. Polls `/health` for 20 seconds; on failure it prints the pm2 log and exits non-zero, so CI shows red.
+
+It never writes `.env`. Secrets live on the droplet only, set once by hand; CI
+holds just the SSH key.
 
 ## One-time: GitHub secrets (repo Settings, Secrets and variables, Actions)
 
 | Secret | Value |
 |---|---|
 | `DROPLET_HOST` | droplet IP or hostname |
-| `DROPLET_USER` | the deploy user |
+| `DROPLET_USER` | the deploy user (must be in the `docker` group) |
 | `DROPLET_SSH_KEY` | private half of a key whose public half is in that user's `~/.ssh/authorized_keys` (make a deploy-only key: `ssh-keygen -t ed25519 -f deploy_key`) |
 | `DROPLET_KNOWN_HOSTS` | output of `ssh-keyscan -t ed25519 <host>` run from your own machine, checked against the fingerprint DigitalOcean shows |
 | `VERCEL_TOKEN` | https://vercel.com/account/tokens |
@@ -36,12 +85,21 @@ with a notice and the pipeline stays green.
 ## One-time: Vercel project
 
 - Import the repo, set **Root Directory** to `frontend`.
-- Environment variable `VITE_API_URL` = your public API URL (`https://api.example.com`).
+- Environment variable `VITE_API_URL` = `https://<ip-with-dashes>.sslip.io`.
 - Optional `VITE_SENTRY_DSN` to report browser crashes (a DSN is not secret: it ships in the page).
 - `frontend/vercel.json` already contains the SPA rewrite (every path serves
   `index.html`, so a refresh on `/tickets/abc` loads the app instead of a 404) and
   turns off Vercel's own `main` auto-deploy, so production only ships through CI
   after the checks pass.
+
+## Behind a proxy: why `TRUST_PROXY=1` matters
+
+The rate limiter and the login lockout key on the client IP. With nginx in
+front, every request reaches Node from `127.0.0.1`; without `TRUST_PROXY=1` the
+whole world would share one rate-limit bucket and a single noisy client could
+lock everyone out of login. nginx overwrites `X-Forwarded-For` with the real peer
+address, and the backend trusts exactly one hop, so a caller cannot forge it
+(`backend/test/integration/trustProxy.test.ts`).
 
 ## Rolling back
 
@@ -49,3 +107,19 @@ Backend: on the droplet, `git reset --hard <good-sha>` in `/opt/deskly` (a
 deliberate manual step), then `bash scripts/deploy-backend.sh`. Migrations are
 forward-only, so roll the schema forward with a new migration rather than
 down. Frontend: promote the previous deployment in the Vercel dashboard.
+
+## Backups
+
+The database lives in the Docker volume `deskly-prod_deskly_prod_pgdata`. There
+is no automatic backup yet. A manual dump:
+`docker exec deskly-postgres-prod pg_dump -U deskly deskly | gzip > deskly-$(date +%F).sql.gz`.
+
+## What has and has not been verified
+
+Verified locally: the shell scripts parse (`bash -n`); the compose file refuses
+to start without a database password and binds only to loopback; the nginx
+config passes `nginx -t` in the official image; the env-file generation produces
+valid, mode-600, never-overwritten files in a clean Ubuntu container; the
+trust-proxy behavior is tested. **Not verified:** a full bootstrap on a real
+droplet, a real Let's Encrypt issuance, and a CI-driven deploy. They need the
+droplet.
