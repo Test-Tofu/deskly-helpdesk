@@ -562,10 +562,11 @@ the request body.
 **Signup page** at `/signup`, linked from the login page. The backend route
 already existed.
 
-**Deploy.** `frontend/vercel.json` has the SPA rewrite and disables Vercel's
-own `main` auto-deploy so production ships only through CI after checks
-pass. CI deploys the backend over SSH (`scripts/deploy-backend.sh`) and then
-the frontend through the Vercel CLI; both skip until their secrets exist.
+**Deploy.** `frontend/vercel.json` has the SPA rewrite and security headers.
+Vercel's Git integration deploys the frontend on every push to `main`
+(changed from "CI only": it blocked the first deploy and added nothing while the
+CI Vercel secrets are unset). CI deploys the backend over SSH
+(`scripts/deploy-backend.sh`); its optional frontend job skips until its secrets exist.
 Setup: `docs/deploy.md`.
 
 **Still open:** Sentry (or equivalent) 5xx alerting, real email delivery,

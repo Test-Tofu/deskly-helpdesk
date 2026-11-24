@@ -102,18 +102,22 @@ holds just the SSH key.
 
 ## One-time: Vercel project
 
-- Create the project with the CLI from inside `frontend/` (`npx vercel link`) and
-  leave **Root Directory blank**. CI runs the Vercel CLI with `working-directory:
-  frontend`, and a Root Directory of `frontend` on top of that makes the CLI look
-  for `frontend/frontend` and fail. Do not set it in the dashboard.
-- First deploy by hand: `cd frontend; npx vercel env add VITE_API_URL production`,
-  then `npx vercel --prod`.
-- Environment variable `VITE_API_URL` = `https://<ip-with-dashes>.sslip.io`.
+This is how production is deployed today: Vercel's own Git integration.
+
+- In the Vercel dashboard, import the repo and set **Root Directory** to `frontend`.
+- Environment variable `VITE_API_URL` = `https://<ip-with-dashes>.sslip.io` (no trailing slash).
 - Optional `VITE_SENTRY_DSN` to report browser crashes (a DSN is not secret: it ships in the page).
-- `frontend/vercel.json` already contains the SPA rewrite (every path serves
-  `index.html`, so a refresh on `/tickets/abc` loads the app instead of a 404) and
-  turns off Vercel's own `main` auto-deploy, so production only ships through CI
-  after the checks pass.
+- Vite bakes these in at build time: change one, then redeploy.
+- Every push to `main` deploys. `frontend/vercel.json` holds the SPA rewrite (every
+  path serves `index.html`, so a refresh on `/tickets/abc` loads the app instead of
+  a 404) and the security headers.
+
+**The CI `deploy-frontend` job is an alternative, not an addition.** Leave the
+`VERCEL_*` GitHub secrets unset (the job then skips) or every push deploys
+twice. If you move to CI deploys instead, set those secrets, clear the
+dashboard Root Directory (the CLI runs from `frontend/`, so a Root Directory of
+`frontend` resolves to `frontend/frontend` and fails), and turn off Git deploys
+with `"git": {"deploymentEnabled": {"main": false}}` in `frontend/vercel.json`.
 
 ## Behind a proxy: why `TRUST_PROXY=1` matters
 
