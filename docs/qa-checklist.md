@@ -97,11 +97,6 @@ All repeatable. Automated in `backend/test/integration/security.test.ts`,
 - Least privilege: agent vs owner actions; tenant vs admin tokens never cross; the role is read from the database on every request, not trusted from the token.
 - Brute force: 5 wrong passwords lock the account (e2e section 10).
 
-## What is NOT checked (stated plainly)
-- **The Sentry alert email.** The code path is tested with the SDK mocked, and the owner confirmed the admin "Send test alert" reaches a real Sentry project.
-- **Real email.** None is wired up. Invite links are shown on screen (allowed by the
-  brief). Password reset has no link at all.
-
 ## Manual browser walk (about 10 minutes)
 
 Run the app (`npm run dev:backend`, `npm run dev:frontend`) and:
