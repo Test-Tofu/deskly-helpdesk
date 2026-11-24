@@ -44,6 +44,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # The Prisma client is generated code, not committed. Without this the
+      # typecheck, the billing unit test and every integration test fail with
+      # "@prisma/client did not initialize yet".
+      - name: Generate Prisma client
+        run: npm run prisma:generate --workspace backend
+
       - name: Lint
         run: npm run lint --workspace backend
 
@@ -98,10 +104,13 @@ jobs:
       DROPLET_USER: ${{ secrets.DROPLET_USER }}
       DROPLET_SSH_KEY: ${{ secrets.DROPLET_SSH_KEY }}
       DROPLET_KNOWN_HOSTS: ${{ secrets.DROPLET_KNOWN_HOSTS }}
+      # Where the repo is cloned on the droplet (optional, default /opt/deskly).
+      APP_DIR: ${{ secrets.DROPLET_APP_DIR || '/opt/deskly' }}
     steps:
       - name: Skip when droplet secrets are not configured
         if: env.DROPLET_HOST == '' || env.DROPLET_USER == '' || env.DROPLET_SSH_KEY == '' || env.DROPLET_KNOWN_HOSTS == ''
-        run: echo "::notice::Backend deploy skipped: set DROPLET_HOST, DROPLET_USER, DROPLET_SSH_KEY, DROPLET_KNOWN_HOSTS (see docs/deploy.md)."
+        run: |
+          echo "::notice::Backend deploy skipped: set DROPLET_HOST, DROPLET_USER, DROPLET_SSH_KEY, DROPLET_KNOWN_HOSTS (see docs/deploy.md)."
 
       - name: Deploy over SSH
         if: env.DROPLET_HOST != '' && env.DROPLET_USER != '' && env.DROPLET_SSH_KEY != '' && env.DROPLET_KNOWN_HOSTS != ''
@@ -111,7 +120,7 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           # Host key comes from a secret, not ssh-keyscan: scanning on every run would trust whoever answers.
           printf '%s\n' "$DROPLET_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$DROPLET_USER@$DROPLET_HOST" 'bash /opt/deskly/scripts/deploy-backend.sh'
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes "$DROPLET_USER@$DROPLET_HOST" "APP_DIR='$APP_DIR' bash '$APP_DIR/scripts/deploy-backend.sh'"
 
   deploy-frontend:
     needs: [deploy-backend]
@@ -125,7 +134,8 @@ jobs:
     steps:
       - name: Skip when Vercel secrets are not configured
         if: env.VERCEL_TOKEN == '' || env.VERCEL_ORG_ID == '' || env.VERCEL_PROJECT_ID == ''
-        run: echo "::notice::Frontend deploy skipped: set VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID (see docs/deploy.md)."
+        run: |
+          echo "::notice::Frontend deploy skipped: set VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID (see docs/deploy.md)."
 
       - uses: actions/checkout@v4
         if: env.VERCEL_TOKEN != '' && env.VERCEL_ORG_ID != '' && env.VERCEL_PROJECT_ID != ''

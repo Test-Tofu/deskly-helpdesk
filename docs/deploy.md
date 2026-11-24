@@ -89,16 +89,43 @@ Change the admin password from Settings afterwards.
 It never writes `.env`. Secrets live on the droplet only, set once by hand; CI
 holds just the SSH key.
 
-## One-time: GitHub secrets (repo Settings, Secrets and variables, Actions)
+## One-time: CI deploys the backend (GitHub secrets)
+
+Every push to `main` that passes the checks runs `scripts/deploy-backend.sh` on
+the droplet over SSH. Four secrets turn it on (repo Settings, Secrets and
+variables, Actions). Until all four exist the job skips with a notice.
 
 | Secret | Value |
 |---|---|
 | `DROPLET_HOST` | droplet IP or hostname |
 | `DROPLET_USER` | the deploy user (must be in the `docker` group) |
-| `DROPLET_SSH_KEY` | private half of a key whose public half is in that user's `~/.ssh/authorized_keys` (make a deploy-only key: `ssh-keygen -t ed25519 -f deploy_key`) |
+| `DROPLET_APP_DIR` | where the repo is cloned on the droplet, e.g. `/home/tofu/deskly-helpdesk` (default `/opt/deskly`) |
+| `DROPLET_SSH_KEY` | the PRIVATE half of a deploy-only key (below) |
 | `DROPLET_KNOWN_HOSTS` | output of `ssh-keyscan -t ed25519 <host>` run from your own machine, checked against the fingerprint DigitalOcean shows |
-| `VERCEL_TOKEN` | https://vercel.com/account/tokens |
-| `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | from `.vercel/project.json` after running `npx vercel link` inside `frontend/` |
+
+Optional, only if CI (not Vercel's Git integration) should deploy the frontend:
+`VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`. See the Vercel section
+below before setting them.
+
+**The deploy key.** On your own machine make a key used for nothing else:
+`ssh-keygen -t ed25519 -f deskly_deploy -N ""`. Append `deskly_deploy.pub` to
+`~/.ssh/authorized_keys` on the droplet. Paste the contents of `deskly_deploy`
+(the private file) into the `DROPLET_SSH_KEY` secret, then delete both local
+files. Test it from your machine before relying on CI:
+`ssh -i deskly_deploy -o BatchMode=yes <user>@<host> 'echo ok'`.
+
+**Three things on the droplet that CI cannot do for you:**
+1. `git pull` once in the clone, so the droplet has the current deploy script.
+2. The clone must be able to `git fetch origin main` with no password prompt
+   (an SSH deploy key added to the GitHub repo, or a stored credential). Test:
+   `cd <clone> && git fetch origin main && echo ok`.
+3. `pm2`, `node`, `npm` and `docker` must be on the PATH of a non-interactive
+   SSH session. Test: `ssh <user>@<host> 'which pm2 node npm docker'`.
+
+The script is safe to rerun, refuses a non-fast-forward pull, never writes
+`.env`, and only reports `healthy` when BOTH the API answers on the port in
+`backend/.env` AND pm2 reports `deskly-backend` online (another app on a
+neighbouring port can answer `/health` on its own).
 
 ## One-time: Vercel project
 

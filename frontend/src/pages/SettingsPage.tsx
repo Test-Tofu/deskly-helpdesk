@@ -207,9 +207,9 @@ export function SettingsPage() {
         <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
           <h2 className="text-sm font-semibold text-slate-700">Account</h2>
           <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
-            <div>
+            <div className="min-w-0">
               <dt className="text-slate-500">Signed in as</dt>
-              <dd className="mt-0.5 font-medium text-slate-900">{isAdmin ? admin?.email : user?.email}</dd>
+              <dd className="mt-0.5 break-words font-medium text-slate-900">{isAdmin ? admin?.email : user?.email}</dd>
             </div>
             <div>
               <dt className="text-slate-500">Account type</dt>

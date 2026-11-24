@@ -891,3 +891,30 @@ script (`scripts/deploy-backend.sh`); the first-time setup is one script
   meet the brief's free-hosting preference. Ruled out for now: a free-tier PaaS
   (Render, Fly.io), which sleeps or limits the database and would need a hosted
   Postgres.
+
+## 22. Why GitHub Actions was failing, and the guard
+
+Two independent causes, both found by replaying CI in a clean Linux container
+(Node 22, a fresh Postgres, `npm ci`, the exact workflow steps) instead of
+guessing from a green local run:
+
+- **`ci.yml` was invalid YAML.** Two `run: echo "...: ..."` values contained a
+  colon and a space in an unquoted scalar, so GitHub refused the whole file and
+  no check ran. It had been invalid since the deploy jobs were added. Fixed with
+  block scalars.
+- **The backend job never generated the Prisma client** (generated code, not
+  committed), so typecheck, one unit test and all 12 integration test files
+  failed with "@prisma/client did not initialize yet". It passed on a developer
+  machine because the client had been generated there.
+
+`backend/test/unit/workflows.test.ts` parses the workflow and asserts the
+structure, the generate-before-use order and the deploy gating. Run against the
+old file it fails with the YAML error. Ruled out: `actionlint` (another
+dependency and a Docker pull in CI for four assertions).
+
+CI deploys the backend through `scripts/deploy-backend.sh`, which now resolves
+its own directory (the droplet's clone is not `/opt/deskly`), wraps its body in a
+function (the script `git merge`s a new copy of itself while running, and bash
+reads scripts incrementally), reads `PORT` from `backend/.env` without sourcing it
+(sourcing leaks stale values into pm2, decision #21), and requires pm2 to report
+the app online in addition to a 200 from `/health`.
