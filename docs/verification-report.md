@@ -42,6 +42,30 @@ Bugs this verification found and fixed (they are why it was worth doing):
 - Sentry v11 collects headers, cookies, request bodies, query strings, user info, database query data and **local variables from stack frames** by default. Each is switched off explicitly and tested, and the browser SDK strips the tokens that live in this app's page URLs.
 - A Prisma error message can print the whole failed query, including a password hash. Strings sent to the audit log or Sentry are now scrubbed.
 
+## Live deployment check (2026-11-23)
+
+Run against the deployed app: frontend `https://deskly-helpdesk.vercel.app`, API
+`https://deskly-helpdesk.157-245-133-105.sslip.io` (nginx + pm2 + Docker Postgres
+on a droplet). Repeat with `SITE=... API=... npm run verify:live`
+(`scripts/live-smoke.sh`, no credentials needed).
+
+**15 checks, 15 passed** (the same checks, run inline before they were packaged):
+the deep link `/tickets/abc` loads the app (SPA rewrite); the built bundle points
+at the droplet API and not at localhost; security headers are served; `/health` is
+200 over HTTPS and plain HTTP redirects to HTTPS; CORS allows the Vercel origin and
+refuses another; a bad token is 401; sign-up creates an organization and signs in;
+a ticket is created and readable by its owner; **a second organization gets 404
+for that ticket id**; and a real Gemini draft returns 200 on the live server.
+The packaged script's read-only half was then run on its own (10 of 10, and it
+fails as it should when pointed at a wrong API); its flow half was not run a
+second time, to avoid creating more test organizations.
+
+Also confirmed by the owner on the live system: sign-in works from the Vercel
+site, and the admin "Send test alert" reaches Sentry.
+
+**Still not checked live:** a real Stripe payment through the dashboard webhook,
+the layout in a browser (by eye only), and the CI deploy jobs (never run).
+
 ## What was checked, section by section
 
 The 144 checks are listed in the output below. In summary: sign-up and sessions

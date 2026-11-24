@@ -23,6 +23,10 @@ any failure. It creates real, timestamped organizations, so use a development
 or test database. The `/verify-e2e` skill (`.claude/skills/verify-e2e/`) wraps
 this for an AI agent.
 
+Against the **deployed** app (no credentials; creates two labelled test
+organizations): `SITE=https://<vercel-url> API=https://<api-url> npm run verify:live`
+(`scripts/live-smoke.sh`). `SMOKE_FLOW=0` makes it read-only.
+
 The unit and integration test suites are a separate layer (they run against a
 real Postgres but call the app in-process): `npm run test:backend:unit`,
 `npm run test:backend:integration`, `npm run test --workspace frontend`. CI runs
