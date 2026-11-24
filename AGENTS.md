@@ -6,16 +6,20 @@ the way they are — read that before changing auth, tenancy, or the data model.
 ## Running this locally
 
 ```bash
-cp .env.example .env                        # docker-compose vars
-cp backend/.env.example backend/.env        # fill in 4 JWT secrets: openssl rand -base64 48 (x4, never reuse one)
-cp frontend/.env.example frontend/.env      # VITE_API_URL — defaults to localhost:4000, fine as-is for local dev
-npm install                                 # installs both workspaces
-npm run dev:db                              # starts Postgres in Docker
-npm run --workspace backend prisma:migrate
-npm run --workspace backend prisma:seed     # demo org, pro org, platform admin — see prisma/seed.ts for the logins
-npm run dev:backend                         # http://localhost:4000
-npm run dev:frontend                        # http://localhost:5173 — login page lives at /login
+npm install
+npm run setup     # env files + 4 fresh JWT secrets, Postgres in Docker, migrations, demo data (safe to re-run)
+npm run dev       # API http://localhost:4000 and web http://localhost:5173 (login page is /login)
+npm test          # test database up, backend unit + integration, frontend
 ```
+
+`scripts/setup-local.mjs` and `scripts/dev.mjs` do the work. The manual steps they
+replace, if you want them one at a time: copy the three `.env.example` files
+(`.env`, `backend/.env`, `frontend/.env`), put four distinct secrets from
+`openssl rand -base64 48` in `backend/.env`, then `npm run dev:db`,
+`npm run --workspace backend prisma:migrate:deploy`,
+`npm run --workspace backend prisma:seed`, `npm run dev:backend`,
+`npm run dev:frontend`. Blank optional keys (`GEMINI_API_KEY`, `STRIPE_*`,
+`SENTRY_DSN`) are treated as unset. The seed prints the demo logins.
 
 ## Non-negotiable rules for this codebase
 

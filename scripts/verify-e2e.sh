@@ -190,10 +190,10 @@ check "a logged-out refresh token can no longer be used" "401" "$CODE"
 section "2. Password reset and password change (DoD 2)"
 CODE=$(req POST /auth/password-reset/request "{\"email\":\"$EMAIL_B\"}")
 check "reset request accepted" "200" "$CODE"
-RESET_TOKEN=$(tokenFromLink "$(jsonField ".devResetLinks.0")")
-check "  ...and the dev link (no email provider) is returned for on-screen use" "true" "$([ -n "$RESET_TOKEN" ] && echo true || echo false)"
+RESET_TOKEN=$(jsonField ".accounts.0.resetToken")
+check "  ...and (demo mode, no email provider) the account and its one-time token come back for on-screen use" "true" "$([ -n "$RESET_TOKEN" ] && echo true || echo false)"
 CODE=$(req POST /auth/password-reset/request "{\"email\":\"nobody-$RUN_ID@test.local\"}")
-check "an unknown email gets the same 200 (no account enumeration)" "200" "$CODE"
+check "an unknown email is told so (404, by design in demo mode, decisions #23)" "404" "$CODE"
 CODE=$(req POST /auth/password-reset/confirm "{\"token\":\"$RESET_TOKEN\",\"newPassword\":\"$NEWPW\"}")
 check "reset confirm accepted" "200" "$CODE"
 CODE=$(req POST /auth/password-reset/confirm "{\"token\":\"$RESET_TOKEN\",\"newPassword\":\"Another-Passw0rd-1\"}")
@@ -554,7 +554,8 @@ NOT checked by this script (see docs/qa-checklist.md for how each is covered or 
     Needs a browser and `stripe listen`; this script proves checkout creation, role gating and bad-signature rejection.
   - A downgrade of a Stripe-backed subscription (same reason).
   - The quality of an AI draft (only that one is produced, counted, limited, and isolated per organization).
-  - Real email delivery (none is wired up: links are shown on screen, as the brief allows).
+  - Real email delivery (none is wired up: invite links are shown on screen, as the brief allows;
+    password reset is the no-email demo flow, docs/decisions.md #23, which lets anyone who knows an email reset it).
   - A real 5xx reaching Sentry. The wiring (a 500 is reported once, a 4xx never is, secrets scrubbed) is proven by integration
     tests with the SDK mocked. This script sends a real test event only when the server has a SENTRY_DSN.
   - That an alert email arrives. That depends on your Sentry alert rule, which lives in Sentry, not here.

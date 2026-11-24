@@ -746,7 +746,8 @@ cross-tenant read even if application code forgets the filter), a **least-privil
 database role** for the app, and **schema per tenant** for larger customers.
 
 Other things I would do with more time or money: real email delivery
-(invites and resets are shown on screen today), httpOnly-cookie sessions,
+(invites are shown on screen today, and password reset is the no-email demo flow
+in #23, which EmailJS would replace), httpOnly-cookie sessions,
 the paid AI tier plus recorded per-draft cost, a Content-Security-Policy on the
 frontend, a staging environment with Stripe in test mode and the production one
 in live mode, and load testing.
@@ -755,16 +756,20 @@ in live mode, and load testing.
 
 Honest list, against `brief/features.md` and `brief/definition-of-done.md`:
 
-- **Sentry is built but not yet connected to a Sentry project.** The code, the
-  scrubbing, the throttle and the admin "Send test alert" button are done and
-  tested with the SDK mocked (#19). Real delivery, and the alert email, need a
-  DSN and an alert rule in Sentry, which only the account owner can create. Until
-  then the server logs "Error alerting: disabled (no SENTRY_DSN)" and everything
-  else runs.
-- **Nothing is deployed.** No live URL, so the CI deploy jobs (droplet over SSH,
-  then Vercel) have never run; they skip until their secrets exist
-  (`docs/deploy.md`). Also note the brief asks for free hosting; a DigitalOcean
-  droplet is paid, which is a compromise to tell the reviewer about.
+- **Sentry is connected; one part is not independently verified.** The code, the
+  scrubbing, the throttle and the admin "Send test alert" button are tested with
+  the SDK mocked (#19), and the owner confirmed on 2026-11-23 that the test alert
+  works against a real Sentry project on the live site. The alert RULE (who is
+  emailed, and when) lives in Sentry's own settings, not in this repo, and I have
+  not seen it.
+- **It is deployed, but the CI deploy is not switched on.** The frontend is live on
+  Vercel and the API on a droplet (#21), checked by `npm run verify:live`. CI
+  deploys the backend only once four GitHub secrets exist (`docs/deploy.md`);
+  until then a deploy is `git pull` plus `bash scripts/deploy-backend.sh` by hand.
+  GitHub Actions was failing on a broken workflow file and a missing Prisma step,
+  both fixed and guarded (#22); a green run on GitHub itself is not yet confirmed.
+  The brief asks for free hosting and a DigitalOcean droplet is paid, which is a
+  compromise to tell the reviewer about.
 - **A real Stripe upgrade has not been run end to end by automation.** Checkout
   session creation and webhook signature rejection are checked against real
   Stripe in the e2e script; the paid-then-upgraded path is mocked in tests and
@@ -918,3 +923,47 @@ function (the script `git merge`s a new copy of itself while running, and bash
 reads scripts incrementally), reads `PORT` from `backend/.env` without sourcing it
 (sourcing leaks stale values into pm2, decision #21), and requires pm2 to report
 the app online in addition to a 200 from `/health`.
+
+## 23. Password reset without email (demo mode), and what replaces it
+
+There is no email service, so a reset link cannot be delivered. Resetting works
+like this instead (`/forgot-password`): enter the account email; if an account
+has it, the page goes straight to "choose a new password" (if the email is in
+several organizations it asks which one first); if not, it says "No account
+found with that email."
+
+**What is traded away, plainly.** Anyone who knows an email address can set a
+new password for that account. There is no proof of mailbox ownership, which is
+the entire point of emailing a link. The endpoint also reveals whether an email
+has an account. This is acceptable only because this is a take-home demo with no
+email provider and the brief allows showing links on screen; it must not ship as
+a real product. Before this change the same exposure already existed in a
+clumsier form (the reset link came back in the API response to whoever typed the
+email), and the old "answers the same for a known and unknown email" test only
+checked the status code and message, not that the response carried a link.
+
+**What still protects it.**
+- The token is single use, expires, is stored only as a SHA-256 hash, and is
+  never written to a log or the audit log (tested).
+- Resetting revokes every existing session for that account (tested).
+- The request route is rate limited per IP (5 a minute) and the account lockout
+  does not apply to it, so this is not an unlimited guessing tool, but a patient
+  attacker can still enumerate emails.
+- Tenant users only. Platform admins have a separate auth system and no reset
+  route at all (decisions #1).
+- The strict behavior is built and tested, not deleted: with
+  `EMAIL_DELIVERY=none` the route answers identically for known and unknown
+  emails and returns no token (`auth.test.ts`, `security.test.ts`). Demo mode is
+  the default (`console`) only because nothing can deliver a token yet.
+
+**What I would do with more time: send the link by email with EmailJS.** The
+backend would mint the token, hand the link to EmailJS to deliver to the
+mailbox, answer generically ("if that email has an account, we sent a link"),
+and run with `EMAIL_DELIVERY=none` semantics. The `/reset-password?token=` page
+that consumes the link already exists and is tested. **Not built, not tested:**
+I have not verified EmailJS's server-side sending limits or its terms; check
+those before relying on it.
+
+Ruled out: keeping the on-screen link (same exposure, more clicks, and the token
+sat in the response body and the server log); a security-question or
+shared-secret scheme (more state to store, weaker than a mailbox).

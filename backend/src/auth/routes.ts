@@ -20,7 +20,6 @@ import { slugifyUnique } from "../lib/slug.js";
 import { recordEvent } from "../lib/auditLog.js";
 import { authRouteRateLimit } from "../lib/rateLimit.js";
 import crypto from "node:crypto";
-import { env } from "../env.js";
 
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000; // 1 hour
 const REFRESH_COOKIE_NAME = "deskly_refresh_token";
@@ -39,7 +38,10 @@ function getDecoyHash(): Promise<string> {
   return decoyHashPromise;
 }
 
-export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
+export async function registerAuthRoutes(
+  app: FastifyInstance,
+  options: { emailDelivery: "console" | "none" }
+): Promise<void> {
   // --- Signup: creates a brand-new organization + its OWNER user. ---------
   app.post(
     "/auth/signup",
@@ -230,9 +232,9 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(204).send();
   });
 
-  // --- Password reset request: always 200s with the same body, to avoid --
-  // --- leaking whether an email exists. Link is logged/returned in -------
-  // --- non-production per EMAIL_DELIVERY (see env.ts). -------------------
+  // --- Password reset request. EMAIL_DELIVERY=console (demo): says whether ---
+  // --- the account exists and returns the one-time token so the UI can go ---
+  // --- straight to "choose a password" (decisions #23). "none": generic 200. --
   app.post(
     "/auth/password-reset/request",
     authRouteRateLimit(5),
@@ -242,33 +244,46 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(400).send({ error: "Invalid input" });
       }
 
-      const users = await rawDb.user.findMany({ where: { email: parsed.data.email } });
-      const resetLinks: string[] = [];
+      const users = await rawDb.user.findMany({
+        where: { email: parsed.data.email },
+        include: { organization: { select: { name: true } } }
+      });
 
+      // DEMO MODE (EMAIL_DELIVERY=console, no email provider wired up): the
+      // caller is told whether the email has an account and is handed the
+      // one-time reset token directly, so the UI can go straight to "choose a
+      // new password". That means anyone who knows an email address can take
+      // over its account. It is a deliberate trade-off for a take-home with no
+      // email service, recorded in docs/decisions.md #23. With a real provider
+      // this branch is replaced by "email the link, answer generically" and
+      // EMAIL_DELIVERY is set to "none", which is the default-safe path below.
+      if (options.emailDelivery === "console") {
+        if (users.length === 0) {
+          return reply.code(404).send({ error: "No account found with that email." });
+        }
+        const accounts: { organizationName: string; resetToken: string }[] = [];
+        for (const user of users) {
+          const { token, tokenHash } = generateOpaqueToken();
+          await rawDb.user.update({
+            where: { id: user.id },
+            data: {
+              passwordResetTokenHash: tokenHash,
+              passwordResetExpiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MS)
+            }
+          });
+          // The token is NOT logged: it is a credential (AGENTS.md rule 5).
+          await recordEvent({ level: "info", message: "Password reset requested", organizationId: user.organizationId });
+          accounts.push({ organizationName: user.organization.name, resetToken: token });
+        }
+        return reply.send({ message: "Account found. Choose a new password.", accounts });
+      }
+
+      // EMAIL_DELIVERY=none (no provider, nothing can be delivered): never reveal
+      // whether the email exists and never return a token. A real email
+      // provider would mint the token here and send it instead of dropping it.
       for (const user of users) {
-        const { token, tokenHash } = generateOpaqueToken();
-        await rawDb.user.update({
-          where: { id: user.id },
-          data: {
-            passwordResetTokenHash: tokenHash,
-            passwordResetExpiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MS)
-          }
-        });
-        const link = `${env.CORS_ORIGIN.split(",")[0]}/reset-password?token=${token}`;
-        resetLinks.push(link);
         await recordEvent({ level: "info", message: "Password reset requested", organizationId: user.organizationId });
       }
-
-      // No email provider is wired up yet (see env.ts EMAIL_DELIVERY) — the
-      // feature list explicitly allows showing the link on screen/in logs
-      // instead of sending real email, as long as we say where to find it.
-      if (env.EMAIL_DELIVERY === "console") {
-        for (const link of resetLinks) {
-          app.log.info({ resetLink: link }, "Password reset link (no email provider configured)");
-        }
-        return reply.send({ ...GENERIC_RESET_RESPONSE, devResetLinks: resetLinks });
-      }
-
       return reply.send(GENERIC_RESET_RESPONSE);
     }
   );

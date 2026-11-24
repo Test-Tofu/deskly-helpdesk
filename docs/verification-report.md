@@ -64,7 +64,7 @@ Also confirmed by the owner on the live system: sign-in works from the Vercel
 site, and the admin "Send test alert" reaches Sentry.
 
 **Still not checked live:** a real Stripe payment through the dashboard webhook,
-the layout in a browser (by eye only), and the CI deploy jobs (never run).
+the layout in a browser (by eye only), and the CI backend deploy job (never run: its GitHub secrets are not set).
 
 ## What was checked, section by section
 
@@ -84,16 +84,18 @@ users, messages), then brute-force lockout.
 
 (Also printed at the end of every run of the script.)
 
-- **Delivery to a real Sentry project, and the alert email.** The wiring is
-  tested with the SDK mocked (a 500 is reported once, a 4xx never is, secrets
-  are scrubbed, repeats are throttled). A real send needs a DSN; use the admin
-  Errors page "Send test alert" button once it is set.
+- **The Sentry alert email.** The wiring is tested with the SDK mocked (a 500 is
+  reported once, a 4xx never is, secrets are scrubbed, repeats are throttled), and
+  the owner later confirmed "Send test alert" reaches a real Sentry project (after
+  this run). Who is emailed is a rule inside Sentry that I have not seen.
 - **A real Stripe upgrade.** Paying through hosted Checkout with a test card,
   then the webhook flipping the plan to Pro, and a Stripe-backed downgrade.
   Needs a browser and `stripe listen`. The paid path is covered only by
   `billing.test.ts` with the Stripe SDK mocked.
-- **The live URL, the CI pipeline run, and the deploy.** Nothing is deployed;
-  the deploy jobs have never run.
+- **The CI deploy and a green GitHub run.** (This run predates the deployment; see
+  the live check above.) The backend CI deploy has never run, and GitHub
+  Actions was failing on a broken workflow file and a missing Prisma step until
+  fixed afterwards (decisions 22).
 - **Anything in a real browser.** Layout, the pinned sidebar, the auto-growing
   comment box, dialogs and the error-boundary page are covered by jsdom
   component tests, which have no layout engine, and were checked by eye.

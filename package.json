@@ -7,6 +7,11 @@
     "frontend"
   ],
   "scripts": {
+    "setup": "node scripts/setup-local.mjs",
+    "dev": "node scripts/dev.mjs",
+    "test": "npm run test:db && npm run test:backend && npm run test:frontend",
+    "test:db": "npm run db:test:up --workspace backend",
+    "test:frontend": "npm run test --workspace frontend",
     "dev:db": "docker compose up -d postgres",
     "dev:db:down": "docker compose down",
     "dev:backend": "npm run dev --workspace backend",

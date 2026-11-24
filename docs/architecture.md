@@ -15,29 +15,32 @@ flowchart LR
   end
 
   subgraph Vercel
-    Static["Static frontend<br/>SPA rewrite in vercel.json"]
+    Static["Static frontend<br/>SPA rewrite + security headers<br/>built on every push to main"]
   end
 
-  subgraph Droplet["DigitalOcean droplet"]
-    Proxy["HTTPS reverse proxy"]
-    API["Fastify API (Node, TypeScript)<br/>pm2"]
-    DB[("PostgreSQL")]
+  subgraph Droplet["DigitalOcean droplet (Ubuntu)"]
+    Proxy["nginx<br/>HTTPS from Let's Encrypt on an sslip.io name<br/>overwrites X-Forwarded-For"]
+    API["Fastify API (Node, TypeScript)<br/>run by pm2, listens on 127.0.0.1 only"]
+    DB[("PostgreSQL 16 in Docker<br/>127.0.0.1 only")]
   end
 
   Stripe["Stripe<br/>Checkout + webhooks"]
   Gemini["Google Gemini API<br/>AI drafts"]
+  Sentry["Sentry<br/>one alert per new error"]
   GH["GitHub Actions<br/>lint, typecheck, tests, build,<br/>then deploy only if green"]
 
   SPA -->|"loads"| Static
   SPA -->|"JSON over HTTPS<br/>Bearer access token"| Proxy
-  Proxy --> API
+  Proxy -->|"127.0.0.1"| API
   API -->|"Prisma"| DB
   API -->|"x-goog-api-key header"| Gemini
   API -->|"create Checkout session,<br/>retrieve subscription"| Stripe
   Stripe -->|"signed webhook"| API
   SPA -.->|"redirect to hosted checkout"| Stripe
-  GH -->|"SSH + scripts/deploy-backend.sh"| Droplet
-  GH -->|"vercel deploy --prod"| Vercel
+  API -->|"5xx errors, scrubbed"| Sentry
+  SPA -.->|"render crashes, URLs stripped"| Sentry
+  GH -->|"SSH: scripts/deploy-backend.sh"| Droplet
+  GH -.->|"push to main: Vercel builds it"| Vercel
 ```
 
 Two things matter most in this layout. The browser only ever talks to our API
@@ -95,6 +98,35 @@ sequenceDiagram
 A refresh token is single use: it rotates every time. If the refresh is
 rejected (revoked, expired, password changed elsewhere) the browser clears its
 session and shows the login page with an explanation.
+
+## Password reset without email (demo mode)
+
+No email service exists, so the reset runs on one page. This is a deliberate demo
+trade-off, explained in [decisions 23](decisions.md): without a mailbox to prove
+ownership, anyone who knows an email can reset that account. With
+`EMAIL_DELIVERY=none` (what a real email provider would use) the same endpoint
+answers identically for any email and returns no token.
+
+```mermaid
+sequenceDiagram
+  participant B as Browser (/forgot-password)
+  participant A as Fastify API
+  participant D as PostgreSQL
+
+  B->>A: POST /auth/password-reset/request {email}
+  Note over A: rate limited, 5 a minute per IP
+  A->>D: find accounts with that email (with organization name)
+  alt no account has that email
+    A-->>B: 404 "No account found with that email."
+  else one or more accounts
+    A->>D: per account: store SHA-256 hash of a one-time token and an expiry
+    A-->>B: 200 {accounts: [{organizationName, resetToken}]}
+    Note over B: if several organizations, ask which one
+    B->>A: POST /auth/password-reset/confirm {token, newPassword}
+    A->>D: match the token hash and expiry, store the new password hash,<br/>clear the token, revoke every session of that account
+    A-->>B: 200 "Password updated"
+  end
+```
 
 ## Organization scoping: why one organization can never see another's data
 

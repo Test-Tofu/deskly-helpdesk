@@ -1,5 +1,7 @@
 # Deskly
 
+> **Reviewing this submission? Start at [docs/START-HERE.md](docs/START-HERE.md):** the live URLs, one-command run and test, and where the write-up is.
+
 Thanks for taking the time to do this. You have **5 to 7 days** from when you received this repo. Send it back whenever you are done within that window.
 
 ## What you are building

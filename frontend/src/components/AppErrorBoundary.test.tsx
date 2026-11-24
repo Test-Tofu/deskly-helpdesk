@@ -9,6 +9,10 @@ vi.mock("../lib/sentry.js", async () => {
   return { ...actual, captureUiError: vi.fn(), isSentryEnabled: vi.fn(() => false) };
 });
 
+function swallowExpectedCrash(event: ErrorEvent) {
+  if (event.message.includes("render crash")) event.preventDefault();
+}
+
 function Boom(): never {
   throw new Error("render crash");
 }
@@ -17,10 +21,16 @@ describe("<AppErrorBoundary />", () => {
   beforeEach(() => {
     vi.mocked(sentry.captureUiError).mockReset();
     vi.mocked(sentry.isSentryEnabled).mockReturnValue(false);
-    // React logs the caught error; keep the test output readable.
+    // React logs the caught error, and jsdom re-reports it as an uncaught
+    // window "error" event with a long stack. Both are the crash this test
+    // causes on purpose; keep the output readable so a real failure stands out.
     vi.spyOn(console, "error").mockImplementation(() => undefined);
+    window.addEventListener("error", swallowExpectedCrash);
   });
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    window.removeEventListener("error", swallowExpectedCrash);
+    vi.restoreAllMocks();
+  });
 
   it("renders its children when nothing is wrong", () => {
     render(

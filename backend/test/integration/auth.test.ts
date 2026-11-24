@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { buildTestApp, resetDatabase } from "./helpers.js";
+import { buildApp } from "../../src/app.js";
 import { rawDb } from "../../src/db.js";
 import { MAX_FAILED_ATTEMPTS } from "../../src/auth/lockout.js";
 
@@ -182,18 +183,20 @@ describe("logout", () => {
   });
 });
 
-describe("password reset", () => {
-  it("full round trip: request -> confirm -> old password stops working -> new password works", async () => {
+describe("password reset (demo mode: no email provider, EMAIL_DELIVERY=console)", () => {
+  async function requestReset(email: string) {
+    return app.inject({ method: "POST", url: "/auth/password-reset/request", payload: { email } });
+  }
+
+  it("full round trip: email -> account found -> new password -> old one stops working", async () => {
     await signup("resetme@acme.test");
 
-    const requestRes = await app.inject({
-      method: "POST",
-      url: "/auth/password-reset/request",
-      payload: { email: "resetme@acme.test" }
-    });
+    const requestRes = await requestReset("resetme@acme.test");
     expect(requestRes.statusCode).toBe(200);
-    const [resetLink] = requestRes.json().devResetLinks;
-    const token = new URL(resetLink).searchParams.get("token")!;
+    const { accounts } = requestRes.json();
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0].organizationName).toBe("Acme Inc");
+    const token: string = accounts[0].resetToken;
     expect(token).toBeTruthy();
 
     const newPassword = "A-Brand-New-Passw0rd";
@@ -219,14 +222,78 @@ describe("password reset", () => {
     expect(newLogin.statusCode).toBe(200);
   });
 
-  it("does not reveal whether an email exists (always 200, generic message)", async () => {
-    const res = await app.inject({
+  it("tells the caller when the email has no account (404), by design in demo mode", async () => {
+    const res = await requestReset("doesnotexist@nowhere.test");
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error).toBe("No account found with that email.");
+    expect(res.json().accounts).toBeUndefined();
+  });
+
+  it("one email in two organizations returns both, and each token resets only its own account", async () => {
+    await signup("shared@both.test", "Org One");
+    await signup("shared@both.test", "Org Two");
+
+    const { accounts } = (await requestReset("shared@both.test")).json() as {
+      accounts: { organizationName: string; resetToken: string }[];
+    };
+    expect(accounts.map((a) => a.organizationName).sort()).toEqual(["Org One", "Org Two"]);
+
+    const two = accounts.find((a) => a.organizationName === "Org Two")!;
+    const newPassword = "Only-Org-Two-Passw0rd";
+    const confirm = await app.inject({
       method: "POST",
-      url: "/auth/password-reset/request",
-      payload: { email: "doesnotexist@nowhere.test" }
+      url: "/auth/password-reset/confirm",
+      payload: { token: two.resetToken, newPassword }
     });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().message).toBe("If that email exists, a reset link has been sent.");
+    expect(confirm.statusCode).toBe(200);
+
+    const orgs = await rawDb.organization.findMany({ select: { name: true, slug: true } });
+    const slugOf = (name: string) => orgs.find((o) => o.name === name)!.slug;
+    const loginTo = (name: string, password: string) =>
+      app.inject({
+        method: "POST",
+        url: "/auth/login",
+        payload: { email: "shared@both.test", password, organizationSlug: slugOf(name) }
+      });
+    expect((await loginTo("Org Two", newPassword)).statusCode).toBe(200);
+    expect((await loginTo("Org One", STRONG_PASSWORD)).statusCode).toBe(200); // untouched
+    expect((await loginTo("Org One", newPassword)).statusCode).toBe(401);
+  });
+
+  it("a reset token works once, and an expired one is refused", async () => {
+    await signup("once@acme.test");
+    const token: string = (await requestReset("once@acme.test")).json().accounts[0].resetToken;
+    const first = await app.inject({
+      method: "POST",
+      url: "/auth/password-reset/confirm",
+      payload: { token, newPassword: "First-Use-Passw0rd" }
+    });
+    expect(first.statusCode).toBe(200);
+    const second = await app.inject({
+      method: "POST",
+      url: "/auth/password-reset/confirm",
+      payload: { token, newPassword: "Second-Use-Passw0rd" }
+    });
+    expect(second.statusCode).toBe(400);
+
+    const again: string = (await requestReset("once@acme.test")).json().accounts[0].resetToken;
+    await rawDb.user.updateMany({
+      where: { email: "once@acme.test" },
+      data: { passwordResetExpiresAt: new Date(Date.now() - 1000) }
+    });
+    const expired = await app.inject({
+      method: "POST",
+      url: "/auth/password-reset/confirm",
+      payload: { token: again, newPassword: "Too-Late-Passw0rd1" }
+    });
+    expect(expired.statusCode).toBe(400);
+  });
+
+  it("the reset token is never written to the audit log", async () => {
+    await signup("audit@acme.test");
+    const token: string = (await requestReset("audit@acme.test")).json().accounts[0].resetToken;
+    const logs = JSON.stringify(await rawDb.auditLog.findMany());
+    expect(logs).not.toContain(token);
   });
 
   it("rejects an expired/invalid reset token", async () => {
@@ -242,12 +309,7 @@ describe("password reset", () => {
     const signed = await signup("sessionkill@acme.test");
     const { refreshToken } = signed.json();
 
-    const requestRes = await app.inject({
-      method: "POST",
-      url: "/auth/password-reset/request",
-      payload: { email: "sessionkill@acme.test" }
-    });
-    const token = new URL(requestRes.json().devResetLinks[0]).searchParams.get("token")!;
+    const token: string = (await requestReset("sessionkill@acme.test")).json().accounts[0].resetToken;
     await app.inject({
       method: "POST",
       url: "/auth/password-reset/confirm",
@@ -256,6 +318,29 @@ describe("password reset", () => {
 
     const refreshAttempt = await app.inject({ method: "POST", url: "/auth/refresh", payload: { refreshToken } });
     expect(refreshAttempt.statusCode).toBe(401);
+  });
+});
+
+describe("password reset when no token can be delivered (EMAIL_DELIVERY=none)", () => {
+  // The path a real email provider would take: generic answer, no token in the
+  // response, no difference between an existing and an unknown email.
+  let quiet: FastifyInstance;
+  beforeAll(async () => {
+    quiet = await buildApp({ emailDelivery: "none" });
+    await quiet.ready();
+  });
+  afterAll(async () => {
+    await quiet.close();
+  });
+
+  it("answers identically for a known and an unknown email and never returns a token", async () => {
+    await signup("known@acme.test");
+    const known = await quiet.inject({ method: "POST", url: "/auth/password-reset/request", payload: { email: "known@acme.test" } });
+    const unknown = await quiet.inject({ method: "POST", url: "/auth/password-reset/request", payload: { email: "unknown@acme.test" } });
+    expect(known.statusCode).toBe(200);
+    expect(unknown.statusCode).toBe(200);
+    expect(known.json()).toEqual(unknown.json());
+    expect(known.body).not.toMatch(/token|accounts/i);
   });
 });
 

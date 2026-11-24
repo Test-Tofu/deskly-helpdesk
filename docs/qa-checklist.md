@@ -40,7 +40,7 @@ needs a person in a browser; steps at the end. **Not checked**: said so plainly.
 
 | # | Item | How it is verified | Status |
 |---|---|---|---|
-| 1 | Sign up, get a new organization | e2e section 1; `auth.test.ts`; `SignupPage.test.tsx` | E2E + Test. The live URL does not exist yet |
+| 1 | Sign up, get a new organization | e2e section 1; `auth.test.ts`; `SignupPage.test.tsx` | E2E + Test, and on the live site by `npm run verify:live` |
 | 2 | Log out and in; password reset | e2e sections 1-2 (login, refresh rotation, logout, reset, reuse refused, change password); `auth.test.ts`; `settings.test.ts` | E2E + Test |
 | 3 | Invite a teammate; link shown on screen | e2e section 4; `invites.test.ts`; `TeamPage.test.tsx`. The link is shown in the UI because no email provider is wired up (decision #9) | E2E + Test |
 | 4 | Teammate creates a ticket, comments, changes status | e2e sections 3-4; `tickets.test.ts`; `TicketDetailPage.test.tsx` | E2E + Test |
@@ -62,7 +62,7 @@ needs a person in a browser; steps at the end. **Not checked**: said so plainly.
 | 15 | Change limits; the change takes effect | e2e section 9 (seat limit raised, invite then allowed; draft limit lowered, draft then stopped) | E2E |
 | 16 | Suspend and re-enable an organization; suspended users blocked | e2e section 9 (organization suspension and user suspension; the session is refused on the very next request) | E2E + Test |
 | 17 | AI settings (provider, model, on/off) | e2e section 9 (turn off: drafts refused for every org; restore) | E2E. The page itself: **Manual** |
-| 18 | Recent errors and alerts | e2e section 9 (log read, bad level rejected, the test-alert endpoint) | E2E. Alert delivery needs a DSN (see item 21) |
+| 18 | Recent errors and alerts | e2e section 9 (log read, bad level rejected, the test-alert endpoint) | E2E. Alert delivery was confirmed by the owner (see item 21) |
 
 Also on the admin side, beyond the list: suspend/resume and delete a user,
 cancel a pending invite, change roles, set a plan, search users, read and
@@ -74,8 +74,8 @@ resolve "contact Deskly" messages. All are in e2e section 9 and in
 | # | Item | Status |
 |---|---|---|
 | 19 | One documented command runs it; tests pass | `AGENTS.md` "Running this locally"; the exact test counts of the recorded run are in the verification report |
-| 20 | CI on push; deploy only after green | `.github/workflows/ci.yml` runs lint, typecheck, tests and the frontend build, and gates two deploy jobs on both passing. **The deploy jobs have never run**: no droplet or Vercel project exists yet, so they skip with a notice. **Not checked** |
-| 21 | A server error is logged without secrets and sends **one alert, not a flood** | Built with Sentry. Checked: a 500 is reported exactly once with route pattern, method and ids, never with bodies, headers, emails or ticket text (`errorAlerts.test.ts`, `sentry.test.ts`); a 4xx never alerts; repeats are throttled (1 per error per minute, 20 per minute overall) and Sentry groups the rest into one issue; logging without secrets (`redaction.test.ts`, `security.test.ts`). The admin Errors page has a "Send test alert" button. **Not checked by me**: delivery to a real Sentry project and the alert email, because that needs your DSN and your alert rule |
+| 20 | CI on push; deploy only after green | `.github/workflows/ci.yml` runs lint, typecheck, tests and the frontend build, and gates two deploy jobs on both passing. The app is deployed (Vercel frontend, droplet API). The frontend deploys through Vercel's Git integration. The backend deploy job has never run: its four GitHub secrets are not set, so it skips with a notice, and the droplet is updated by hand. **Not checked**: a green GitHub run of the fixed workflow |
+| 21 | A server error is logged without secrets and sends **one alert, not a flood** | Built with Sentry. Checked: a 500 is reported exactly once with route pattern, method and ids, never with bodies, headers, emails or ticket text (`errorAlerts.test.ts`, `sentry.test.ts`); a 4xx never alerts; repeats are throttled (1 per error per minute, 20 per minute overall) and Sentry groups the rest into one issue; logging without secrets (`redaction.test.ts`, `security.test.ts`). The admin Errors page has a "Send test alert" button. **Confirmed by the owner on the live site**: the admin "Send test alert" reaches a real Sentry project. **Not checked by me**: who gets the alert email, which is a rule inside Sentry |
 | 22 | Notes explain decisions and how each item was checked | `docs/decisions.md`, this file, `docs/verification-report.md` |
 | 23 | Tech stack choices and what was ruled out | `docs/decisions.md` (each section lists what was ruled out) |
 | 24 | A diagram of how everything interacts | `docs/architecture.md` (system, sign-in, organization scoping, AI draft, Stripe webhook, admin panel) |
@@ -102,10 +102,12 @@ All repeatable. Automated in `backend/test/integration/security.test.ts`,
 - **A real Stripe payment and the webhook upgrade.** Needs a browser, a test
   card and `stripe listen`. Mocked at the SDK boundary in `billing.test.ts`;
   never run end to end by the verification script.
-- **The live URL, the CI pipeline run, and the deploy.** Nothing is deployed.
-- **Delivery to a real Sentry project, and the alert email.** The code path is tested with the SDK mocked; a real send needs a DSN. Use the admin Errors page "Send test alert" button once the key is set.
-- **Real email.** None is wired up; invite and reset links are shown on screen
-  (allowed by the brief).
+- **The CI deploy job and a green GitHub Actions run.** The app is deployed and the live smoke check passes, but the backend CI deploy has never run (secrets not set) and I have not seen a green run of the fixed workflow on GitHub.
+- **The Sentry alert email.** The code path is tested with the SDK mocked, and the owner confirmed the admin "Send test alert" reaches a real Sentry project. Who is emailed is a Sentry-side rule I have not seen.
+- **Real email.** None is wired up. Invite links are shown on screen (allowed by the
+  brief). Password reset has no link at all: the email is entered, then the new
+  password, on one page, which lets anyone who knows an email reset that account
+  (decisions #23, demo only; EmailJS would replace it).
 - **Anything in a real browser.** UI behavior is covered by Testing Library
   component tests (jsdom), which have no layout engine: visual layout, the
   pinned sidebar, the auto-growing comment box and dialog stacking are checked
@@ -121,7 +123,7 @@ All repeatable. Automated in `backend/test/integration/security.test.ts`,
 Run the app (`npm run dev:backend`, `npm run dev:frontend`) and:
 
 1. `/signup`: create an organization; you land on the dashboard.
-2. Sign out, sign in. Click "Forgot your password?", use the link shown on screen.
+2. Sign out, sign in. Click "Forgot your password?", enter the email, and choose a new password on the same page (no email is sent: decisions #23).
 3. **Team**: invite someone, open the shown link in a private window, set a password.
 4. **Tickets**: create one, open it, change the status, comment. Try the date window and the global search.
 5. On a ticket: "Draft reply with AI" shows a confirmation with your monthly usage; confirm, edit, post.

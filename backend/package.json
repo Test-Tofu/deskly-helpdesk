@@ -16,7 +16,7 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:migrate:deploy": "prisma migrate deploy",
     "prisma:seed": "tsx prisma/seed.ts",
-    "db:test:up": "docker compose -f ../docker-compose.yml --profile test up -d postgres-test",
+    "db:test:up": "docker compose -f ../docker-compose.yml --profile test up -d --wait postgres-test",
     "db:test:down": "docker compose -f ../docker-compose.yml --profile test down"
   },
   "dependencies": {

@@ -16,7 +16,14 @@ import { rawDb } from "./db.js";
 import { redactUrl } from "./lib/logger.js";
 import { captureServerError } from "./lib/sentry.js";
 
-export async function buildApp(options: { trustProxyHops?: number } = {}): Promise<FastifyInstance> {
+export interface BuildAppOptions {
+  /** Test seam: how many reverse proxies to trust. Default: env.TRUST_PROXY. */
+  trustProxyHops?: number;
+  /** Test seam: how password reset is delivered. Default: env.EMAIL_DELIVERY. */
+  emailDelivery?: "console" | "none";
+}
+
+export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
   const trustProxyHops = options.trustProxyHops ?? env.TRUST_PROXY;
   // A function, because the typings do not accept a bare hop count. Same
   // meaning as the number form: trust the first N hops from the socket.
@@ -58,7 +65,7 @@ export async function buildApp(options: { trustProxyHops?: number } = {}): Promi
 
   app.get("/health", async () => ({ status: "ok" }));
 
-  await registerAuthRoutes(app);
+  await registerAuthRoutes(app, { emailDelivery: options.emailDelivery ?? env.EMAIL_DELIVERY });
   await registerAdminAuthRoutes(app);
 
   // Registered via app.register() (not called directly) so Fastify gives it

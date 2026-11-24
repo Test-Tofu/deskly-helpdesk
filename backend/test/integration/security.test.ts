@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { buildTestApp, resetDatabase } from "./helpers.js";
+import { buildApp } from "../../src/app.js";
 import { rawDb } from "../../src/db.js";
 import { hashPassword } from "../../src/auth/password.js";
 
@@ -164,12 +165,22 @@ describe("safe error messages", () => {
     expect(unknown.json()).toEqual(wrong.json());
   });
 
-  it("the password reset request answers identically for an existing and a missing email", async () => {
+  // Account enumeration through password reset. In demo mode (EMAIL_DELIVERY=
+  // console, no email provider) the endpoint deliberately says whether an email
+  // has an account and returns the token (docs/decisions.md #23), so this
+  // property is asserted for the mode a real email provider would use.
+  it("with no demo shortcut (EMAIL_DELIVERY=none), password reset answers identically for an existing and a missing email", async () => {
     await signup("owner@sec5.test", "Sec Org 5");
-    const real = await app.inject({ method: "POST", url: "/auth/password-reset/request", payload: { email: "owner@sec5.test" } });
-    const missing = await app.inject({ method: "POST", url: "/auth/password-reset/request", payload: { email: "ghost@sec5.test" } });
-    expect(real.statusCode).toBe(missing.statusCode);
-    expect(real.json().message).toBe(missing.json().message);
+    const quiet = await buildApp({ emailDelivery: "none" });
+    await quiet.ready();
+    try {
+      const real = await quiet.inject({ method: "POST", url: "/auth/password-reset/request", payload: { email: "owner@sec5.test" } });
+      const missing = await quiet.inject({ method: "POST", url: "/auth/password-reset/request", payload: { email: "ghost@sec5.test" } });
+      expect(real.statusCode).toBe(missing.statusCode);
+      expect(real.body).toBe(missing.body);
+    } finally {
+      await quiet.close();
+    }
   });
 });
 
@@ -184,8 +195,7 @@ describe("secrets stay out of stored data and responses", () => {
     for (const t of tokens) expect(t.tokenHash).not.toBe(s.refreshToken);
 
     const reset = await app.inject({ method: "POST", url: "/auth/password-reset/request", payload: { email: "owner@sec6.test" } });
-    const link: string = reset.json().devResetLinks[0];
-    const rawToken = new URL(link).searchParams.get("token")!;
+    const rawToken: string = reset.json().accounts[0].resetToken;
     const after = await rawDb.user.findUniqueOrThrow({ where: { id: s.user.id } });
     expect(after.passwordResetTokenHash).not.toBe(rawToken);
     expect(after.passwordResetTokenHash).toMatch(/^[0-9a-f]{64}$/);
