@@ -10,3 +10,4 @@ Thumbs.db
 backend/prisma/*.db
 .turbo/
 *.tsbuildinfo
+.vercel/

@@ -84,7 +84,12 @@ holds just the SSH key.
 
 ## One-time: Vercel project
 
-- Import the repo, set **Root Directory** to `frontend`.
+- Create the project with the CLI from inside `frontend/` (`npx vercel link`) and
+  leave **Root Directory blank**. CI runs the Vercel CLI with `working-directory:
+  frontend`, and a Root Directory of `frontend` on top of that makes the CLI look
+  for `frontend/frontend` and fail. Do not set it in the dashboard.
+- First deploy by hand: `cd frontend; npx vercel env add VITE_API_URL production`,
+  then `npx vercel --prod`.
 - Environment variable `VITE_API_URL` = `https://<ip-with-dashes>.sslip.io`.
 - Optional `VITE_SENTRY_DSN` to report browser crashes (a DSN is not secret: it ships in the page).
 - `frontend/vercel.json` already contains the SPA rewrite (every path serves
