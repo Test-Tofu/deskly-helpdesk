@@ -83,6 +83,57 @@ describe("POST /tickets/:id/draft", () => {
     expect(plan.json().aiDraftsUsedThisMonth).toBe(1);
   });
 
+  it("gives the model the full context: dates, creator, assignee, status, priority and role-labelled comments", async () => {
+    const org = await signup("owner@ai-ctx.test", "AI Context Org");
+    const me = await app.inject({ method: "GET", url: "/me", headers: auth(org.accessToken) });
+    const myId = me.json().user.id as string;
+
+    const created = await app.inject({
+      method: "POST",
+      url: "/tickets",
+      headers: auth(org.accessToken),
+      payload: { subject: "Refund please", description: "Charged twice", priority: "HIGH", assigneeUserId: myId }
+    });
+    const ticketId = created.json().ticket.id as string;
+    const ticketRow = await rawDb.ticket.findUniqueOrThrow({ where: { id: ticketId } });
+    await app.inject({
+      method: "POST",
+      url: `/tickets/${ticketId}/comments`,
+      headers: auth(org.accessToken),
+      payload: { body: "Looking into the double charge" }
+    });
+
+    const res = await draft(org.accessToken, ticketId);
+    expect(res.statusCode).toBe(200);
+
+    const [prompt] = mocks.generate.mock.calls[0] as [{ user: string }];
+    expect(prompt.user).toContain("Priority: HIGH");
+    expect(prompt.user).toContain("Status: ");
+    expect(prompt.user).toContain(`Created: ${ticketRow.createdAt.toISOString()} by owner@ai-ctx.test (owner)`);
+    expect(prompt.user).toContain("Last updated: ");
+    expect(prompt.user).toContain("Assignee: owner@ai-ctx.test (owner)");
+    expect(prompt.user).toContain("- owner@ai-ctx.test (owner) (");
+    expect(prompt.user).toContain("Looking into the double charge");
+    expect(prompt.user).toMatch(/Current time: \d{4}-\d{2}-\d{2}T/);
+  });
+
+  it("still drafts when the creator and a commenter have since been deleted", async () => {
+    const org = await signup("owner@ai-del.test", "AI Deleted Org");
+    const ticketId = await createTicket(org.accessToken);
+    await app.inject({ method: "POST", url: `/tickets/${ticketId}/comments`, headers: auth(org.accessToken), payload: { body: "An old note" } });
+    // The account is removed; its ticket and comment stay (onDelete: SetNull).
+    await rawDb.ticket.update({ where: { id: ticketId }, data: { createdByUserId: null, assignedToUserId: null } });
+    await rawDb.comment.updateMany({ where: { ticketId }, data: { authorUserId: null } });
+
+    const res = await draft(org.accessToken, ticketId);
+    expect(res.statusCode).toBe(200);
+    const [prompt] = mocks.generate.mock.calls[0] as [{ user: string }];
+    expect(prompt.user).toContain("by a former team member (account deleted)");
+    expect(prompt.user).toContain("Assignee: unassigned");
+    expect(prompt.user).toContain("- a former team member (account deleted) (");
+    expect(prompt.user).toContain("An old note");
+  });
+
   it("returns 404 for another organization's ticket and never calls the model or spends quota", async () => {
     const orgA = await signup("owner@ai2a.test", "AI Org 2A");
     const orgB = await signup("owner@ai2b.test", "AI Org 2B");

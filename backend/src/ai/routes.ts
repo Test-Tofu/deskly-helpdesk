@@ -90,7 +90,11 @@ export async function registerAiRoutes(app: FastifyInstance): Promise<void> {
     try {
       const ticket = await db.ticket.findFirst({
         where: { id, organizationId },
-        include: { comments: { orderBy: { createdAt: "asc" }, include: { author: { select: { email: true } } } } }
+        include: {
+          comments: { orderBy: { createdAt: "asc" }, include: { author: { select: { email: true, role: true } } } },
+          createdBy: { select: { email: true, role: true } },
+          assignedTo: { select: { email: true, role: true } }
+        }
       });
       if (!ticket) throw new Error("ticket vanished between ownership check and draft");
 
@@ -99,7 +103,11 @@ export async function registerAiRoutes(app: FastifyInstance): Promise<void> {
         description: ticket.description,
         status: ticket.status,
         priority: ticket.priority,
-        comments: ticket.comments.map((c) => ({ authorEmail: c.author?.email ?? "deleted user", body: c.body, createdAt: c.createdAt }))
+        createdAt: ticket.createdAt,
+        updatedAt: ticket.updatedAt,
+        createdBy: ticket.createdBy,
+        assignee: ticket.assignedTo,
+        comments: ticket.comments.map((c) => ({ author: c.author, body: c.body, createdAt: c.createdAt }))
       });
       const result = await provider.generate(prompt, settings.aiModel);
 

@@ -967,3 +967,32 @@ those before relying on it.
 Ruled out: keeping the on-screen link (same exposure, more clicks, and the token
 sat in the response body and the server log); a security-question or
 shared-secret scheme (more state to store, weaker than a mailbox).
+
+
+## 24. What the AI draft is given
+
+The draft prompt (`backend/src/ai/prompt.ts`) contains: subject, status,
+priority, description, when the ticket was created and by whom, when it was last
+updated, who it is assigned to (or "unassigned"), the current time, and the
+newest 20 comments, each with its author and timestamp. Every field is truncated
+at 4,000 characters and fenced as untrusted data (decision 13).
+
+- **People are labelled by role** (`owner` or `agent`), and a deleted account is
+  written as "a former team member (account deleted)" because its tickets and
+  comments are kept. Every person named is staff: customers have no login, so
+  the customer's own words are in the description or quoted in a comment. The
+  system prompt says so, so the model does not mistake an agent for the customer.
+- **Dates are ISO timestamps next to the current time**, so the model can tell a
+  ticket opened ten minutes ago from one that waited a week and apologise for a
+  delay only when there was one. The clock is a parameter, so the prompt is
+  deterministic and tested.
+- **Staff emails are sent to Gemini.** Creator, assignee and comment authors are
+  included on purpose (the owner asked for the fuller context). The cost: the
+  free Gemini tier may use prompts for training (decision 13), so these addresses
+  reach a third party. The system prompt tells the model not to print them in the
+  reply, and a human reviews every draft before it is posted, but that rule is
+  an instruction, not a guarantee. Moving to the paid tier before real customers
+  fixes the training concern. Ruled out for now: sending only role labels, which
+  would hide this but also make two agents indistinguishable.
+- **Limits that remain:** comments older than the newest 20 are dropped, and a
+  single field longer than 4,000 characters is cut.
