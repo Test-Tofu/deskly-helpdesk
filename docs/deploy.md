@@ -51,8 +51,26 @@ Then run `bash /opt/deskly/scripts/deploy-backend.sh`, and once it says
 `healthy`: `pm2 save` and `sudo env PATH=$PATH pm2 startup systemd -u $USER --hp $HOME`
 so it survives a reboot.
 
-Create the first platform admin: `npm run prisma:seed --workspace backend`
-(see `prisma/seed.ts`), then change its password from Settings.
+Create the first platform admin (and two demo organizations whose logins are
+printed). Run it once, in a **subshell** so the `.env` values never leak into
+your login shell:
+
+```bash
+cd /opt/deskly/backend
+( set -a; . ./.env; set +a
+  read -rsp "Admin password: " SEED_ADMIN_PASSWORD; echo
+  export SEED_ADMIN_PASSWORD SEED_ADMIN_EMAIL=you@example.com
+  npm run prisma:seed )
+```
+
+Never `source` `.env` into your interactive shell and then run
+`pm2 restart --update-env`: pm2 copies your shell's variables into the app, and
+`node --env-file` never overrides a variable that is already set, so a stale
+value in your shell silently beats the file. (This broke CORS on the first
+deploy.) If it happens: unset the variables, then `pm2 delete deskly-backend`
+and start it again.
+
+Change the admin password from Settings afterwards.
 
 **Stripe webhook:** in the Stripe dashboard (test mode) add an endpoint
 `https://<ip-with-dashes>.sslip.io/billing/webhook` for exactly these three events:

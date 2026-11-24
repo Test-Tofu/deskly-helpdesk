@@ -92,7 +92,8 @@ export function AdminAiSettingsPage() {
             </label>
             <TextField label="Provider" required value={provider} onChange={(e) => setProvider(e.target.value)} />
             <TextField label="Model" required value={model} onChange={(e) => setModel(e.target.value)} />
-            <div className="grid grid-cols-2 gap-3">
+            {/* items-end: a label that wraps to two lines must not push its input below the other one. */}
+            <div className="grid grid-cols-2 items-end gap-3">
               <TextField
                 label="Input price ($ per 1M tokens)"
                 type="number"
