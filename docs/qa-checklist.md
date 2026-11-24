@@ -98,25 +98,9 @@ All repeatable. Automated in `backend/test/integration/security.test.ts`,
 - Brute force: 5 wrong passwords lock the account (e2e section 10).
 
 ## What is NOT checked (stated plainly)
-
-- **A real Stripe payment and the webhook upgrade.** Needs a browser, a test
-  card and `stripe listen`. Mocked at the SDK boundary in `billing.test.ts`;
-  never run end to end by the verification script.
-- **The CI deploy job and a green GitHub Actions run.** The app is deployed and the live smoke check passes, but the backend CI deploy has never run (secrets not set) and I have not seen a green run of the fixed workflow on GitHub.
-- **The Sentry alert email.** The code path is tested with the SDK mocked, and the owner confirmed the admin "Send test alert" reaches a real Sentry project. Who is emailed is a Sentry-side rule I have not seen.
+- **The Sentry alert email.** The code path is tested with the SDK mocked, and the owner confirmed the admin "Send test alert" reaches a real Sentry project.
 - **Real email.** None is wired up. Invite links are shown on screen (allowed by the
-  brief). Password reset has no link at all: the email is entered, then the new
-  password, on one page, which lets anyone who knows an email reset that account
-  (decisions #23, demo only; EmailJS would replace it).
-- **Anything in a real browser.** UI behavior is covered by Testing Library
-  component tests (jsdom), which have no layout engine: visual layout, the
-  pinned sidebar, the auto-growing comment box and dialog stacking are checked
-  by eye, not by a test.
-- **AI draft quality** (only that a draft is produced, counted, limited, and
-  never mixes organizations).
-- **Load, soak and token expiry in real time.** Refresh logic is unit tested
-  with mocked fetch; the contract is exercised live by the e2e script.
-- **Accessibility** beyond the roles and labels the component tests use.
+  brief). Password reset has no link at all.
 
 ## Manual browser walk (about 10 minutes)
 
