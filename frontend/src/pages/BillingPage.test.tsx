@@ -41,7 +41,8 @@ const freePlan: billing.BillingPlan = {
   seatLimit: 3,
   seatsUsed: 1,
   aiDraftLimit: 50,
-  aiDraftsUsedThisMonth: 10
+  aiDraftsUsedThisMonth: 10,
+  aiModel: "gemini-3.5-flash-lite"
 };
 
 const proPlan: billing.BillingPlan = {
@@ -71,6 +72,7 @@ describe("<BillingPage />", () => {
     expect(screen.getByText("ACTIVE")).toBeInTheDocument();
     expect(screen.getByText("1 / 3")).toBeInTheDocument();
     expect(screen.getByText("10 / 50")).toBeInTheDocument();
+    expect(screen.getByText("gemini-3.5-flash-lite")).toBeInTheDocument();
   });
 
   it("shows Upgrade to Pro for an OWNER on the Free plan", async () => {

@@ -78,7 +78,8 @@ describe("<TicketDetailPage />", () => {
       seatLimit: 3,
       seatsUsed: 1,
       aiDraftLimit: 50,
-      aiDraftsUsedThisMonth: 12
+      aiDraftsUsedThisMonth: 12,
+      aiModel: "gemini-3.5-flash-lite"
     });
     vi.mocked(tickets.listAssignableUsers).mockReset().mockResolvedValue([]);
   });
@@ -227,6 +228,18 @@ describe("<TicketDetailPage />", () => {
       expect(await within(dialog).findByText(/12 of 50 used so far/)).toBeInTheDocument();
       expect(within(dialog).getByText(/sent to the AI provider/i)).toBeInTheDocument();
       expect(tickets.generateDraft).not.toHaveBeenCalled();
+    });
+
+    it("names the AI model the platform admin chose, so the organization can see which one will answer", async () => {
+      vi.mocked(tickets.getTicket).mockResolvedValue(sampleDetail());
+      renderDetail();
+      await screen.findByText("Order never arrived");
+      const user = userEvent.setup();
+
+      await user.click(screen.getByRole("button", { name: /draft reply with ai/i }));
+
+      const dialog = await screen.findByRole("dialog", { name: /draft a reply with ai/i });
+      expect(await within(dialog).findByText("gemini-3.5-flash-lite")).toBeInTheDocument();
     });
 
     it("Cancel closes it without drafting or spending a draft", async () => {

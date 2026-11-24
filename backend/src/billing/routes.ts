@@ -8,6 +8,7 @@ import { PLAN_LIMITS } from "./plans.js";
 import { countedDraftsWhere } from "../ai/usage.js";
 import { recordEvent } from "../lib/auditLog.js";
 import { env } from "../env.js";
+import { DEFAULT_AI_MODEL } from "../ai/models.js";
 
 /**
  * Stripe's subscription.status has more values than our SubscriptionStatus
@@ -182,9 +183,11 @@ export async function registerBillingRoutes(app: FastifyInstance): Promise<void>
       const { organizationId } = req.tenantUser!;
       const org = await rawDb.organization.findUniqueOrThrow({ where: { id: organizationId } });
       const db = forOrg(organizationId);
-      const [seatsUsed, aiDraftsUsedThisMonth] = await Promise.all([
+      const [seatsUsed, aiDraftsUsedThisMonth, platformSettings] = await Promise.all([
         db.user.count(),
-        db.aiUsageEvent.count({ where: countedDraftsWhere() })
+        db.aiUsageEvent.count({ where: countedDraftsWhere() }),
+        // Platform-wide, not per organization: what the admin picked is what every org's drafts use.
+        rawDb.platformSetting.findUnique({ where: { id: "singleton" } })
       ]);
       return reply.send({
         plan: org.plan,
@@ -192,7 +195,8 @@ export async function registerBillingRoutes(app: FastifyInstance): Promise<void>
         seatLimit: org.seatLimit,
         seatsUsed,
         aiDraftLimit: org.aiDraftLimit,
-        aiDraftsUsedThisMonth
+        aiDraftsUsedThisMonth,
+        aiModel: platformSettings?.aiModel ?? DEFAULT_AI_MODEL
       });
     });
 

@@ -82,7 +82,8 @@ describe("GET /billing/plan", () => {
       seatLimit: 3,
       seatsUsed: 1,
       aiDraftLimit: 50,
-      aiDraftsUsedThisMonth: 0
+      aiDraftsUsedThisMonth: 0,
+      aiModel: "gemini-3.1-flash-lite"
     });
   });
 

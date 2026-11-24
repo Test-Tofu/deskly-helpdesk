@@ -16,10 +16,11 @@ describe("getBillingPlan()", () => {
   beforeEach(() => vi.unstubAllGlobals());
 
   it("returns the plan on success", async () => {
-    mockFetchOnce(200, { plan: "FREE", subscriptionStatus: "ACTIVE", seatLimit: 3, seatsUsed: 1, aiDraftLimit: 50, aiDraftsUsedThisMonth: 0 });
+    mockFetchOnce(200, { plan: "FREE", subscriptionStatus: "ACTIVE", seatLimit: 3, seatsUsed: 1, aiDraftLimit: 50, aiDraftsUsedThisMonth: 0, aiModel: "gemini-3.1-flash-lite" });
     const plan = await getBillingPlan("token");
     expect(plan.plan).toBe("FREE");
     expect(plan.seatLimit).toBe(3);
+    expect(plan.aiModel).toBe("gemini-3.1-flash-lite");
   });
 
   it("throws ApiError(401) for an invalid token", async () => {

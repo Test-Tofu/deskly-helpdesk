@@ -493,6 +493,20 @@ if [ "$CODE" = "200" ] && [ -n "$ADMIN_TOKEN" ]; then
   CODE=$(req PATCH /admin/settings/ai "{\"aiEnabled\":$ORIG_ENABLED}" "$ADMIN_TOKEN")
   check "admin restores the AI setting" "200" "$CODE"
 
+  # Model dropdown: an admin picks a listed model, organizations see it, an unlisted one is refused
+  CODE=$(req GET /admin/settings/ai "" "$ADMIN_TOKEN")
+  ORIG_MODEL=$(jsonField ".settings.aiModel")
+  ALT_MODEL=$(jsonField ".options.models.gemini.1")
+  check "the AI settings list the models an admin can choose" "true" "$([ -n "$ALT_MODEL" ] && [ "$ALT_MODEL" != "$ORIG_MODEL" ] && echo true || echo false)"
+  CODE=$(req PATCH /admin/settings/ai '{"aiModel":"not-a-real-model"}' "$ADMIN_TOKEN")
+  check "a model that is not in the list is refused (400)" "400" "$CODE"
+  CODE=$(req PATCH /admin/settings/ai "{\"aiModel\":\"$ALT_MODEL\"}" "$ADMIN_TOKEN")
+  check "admin switches the AI model" "200" "$CODE"
+  CODE=$(req GET /billing/plan "" "$ACCESS_A")
+  check "  ...and the organization sees the new model on its plan" "$ALT_MODEL" "$(jsonField ".aiModel")"
+  CODE=$(req PATCH /admin/settings/ai "{\"aiModel\":\"$ORIG_MODEL\"}" "$ADMIN_TOKEN")
+  check "admin restores the original model" "200" "$CODE"
+
   # Errors/alerts (DoD 18) and users
   CODE=$(req GET "/admin/errors?level=info&limit=20" "" "$ADMIN_TOKEN")
   check "admin reads recent log entries" "200" "$CODE"

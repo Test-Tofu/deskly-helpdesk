@@ -10,6 +10,8 @@ export interface BillingPlan {
   seatsUsed: number;
   aiDraftLimit: number;
   aiDraftsUsedThisMonth: number;
+  /** The model every organization's AI drafts use right now (chosen by the platform admin). Sent by GET /billing/plan. */
+  aiModel?: string;
 }
 
 /** Thrown by every function below on a non-2xx response, carrying the status so callers can branch (e.g. 409 already-on-this-plan vs 503 not-configured). */

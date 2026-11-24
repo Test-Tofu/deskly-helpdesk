@@ -26,6 +26,10 @@ const response = (overrides: Partial<admin.AiSettings> = {}): admin.AiSettingsRe
     aiOutputPriceMicroUsdPerMTok: 1_500_000,
     ...overrides
   },
+  options: {
+    providers: [{ id: "gemini", label: "Google Gemini" }],
+    models: { gemini: ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"] }
+  },
   usageThisMonth: { drafts: 2, costMicroUsd: 356, promptTokens: 368, completionTokens: 176 }
 });
 
@@ -94,6 +98,56 @@ describe("<AdminAiSettingsPage />", () => {
     // The browser blocks the submit on a min=0 field; the handler checks again as a backstop.
     expect(input).toBeInvalid();
     expect(admin.updateAiSettings).not.toHaveBeenCalled();
+  });
+
+  it("offers the provider and model as dropdowns, with the saved model selected", async () => {
+    renderPage();
+
+    const model = await screen.findByLabelText("Model");
+    expect(model.tagName).toBe("SELECT");
+    expect(model).toHaveValue("gemini-3.1-flash-lite");
+    const names = Array.from((model as HTMLSelectElement).options).map((o) => o.value);
+    expect(names).toEqual(["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"]);
+
+    const provider = screen.getByLabelText("Provider");
+    expect(provider.tagName).toBe("SELECT");
+    expect(provider).toHaveValue("gemini");
+    expect(screen.getByRole("option", { name: "Google Gemini" })).toBeInTheDocument();
+  });
+
+  it("choosing another model and saving sends that model name", async () => {
+    vi.mocked(admin.updateAiSettings).mockResolvedValue(response({ aiModel: "gemini-3.5-flash-lite" }));
+    renderPage();
+    const user = userEvent.setup();
+
+    await user.selectOptions(await screen.findByLabelText("Model"), "gemini-3.5-flash-lite");
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    await waitFor(() =>
+      expect(admin.updateAiSettings).toHaveBeenCalledWith("a", expect.objectContaining({ aiProvider: "gemini", aiModel: "gemini-3.5-flash-lite" }))
+    );
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Model")).toHaveValue("gemini-3.5-flash-lite");
+  });
+
+  it("keeps a saved model that is no longer in the list selectable and labelled, instead of a blank select", async () => {
+    vi.mocked(admin.getAiSettings).mockResolvedValue(response({ aiModel: "gemini-2.5-flash" }));
+    renderPage();
+
+    const model = await screen.findByLabelText("Model");
+    expect(model).toHaveValue("gemini-2.5-flash");
+    expect(screen.getByRole("option", { name: "gemini-2.5-flash (not in the list)" })).toBeInTheDocument();
+  });
+
+  it("shows the server's message when it refuses a model", async () => {
+    vi.mocked(admin.updateAiSettings).mockRejectedValue(new admin.ApiError(400, "Invalid input"));
+    renderPage();
+    const user = userEvent.setup();
+
+    await user.selectOptions(await screen.findByLabelText("Model"), "gemini-flash-lite-latest");
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
   });
 
   it("says the session expired on a 401", async () => {

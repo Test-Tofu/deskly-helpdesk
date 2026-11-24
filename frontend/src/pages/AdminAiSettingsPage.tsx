@@ -5,6 +5,7 @@ import { PageHeader } from "../components/PageHeader.js";
 import { Alert } from "../components/Alert.js";
 import { Button } from "../components/Button.js";
 import { TextField } from "../components/TextField.js";
+import { Select } from "../components/Select.js";
 import { adminNavItems } from "../components/Sidebar.js";
 import {
   getAiSettings,
@@ -12,6 +13,7 @@ import {
   formatMicroUsd,
   dollarsToMicro,
   microToDollars,
+  type AiSettingsOptions,
   type AiUsageThisMonth
 } from "../lib/admin.js";
 import { loadSession } from "../lib/tokens.js";
@@ -22,6 +24,7 @@ export function AdminAiSettingsPage() {
   const [enabled, setEnabled] = useState(true);
   const [provider, setProvider] = useState("");
   const [model, setModel] = useState("");
+  const [options, setOptions] = useState<AiSettingsOptions>({ providers: [], models: {} });
   const [inputPrice, setInputPrice] = useState("");
   const [outputPrice, setOutputPrice] = useState("");
   const [usage, setUsage] = useState<AiUsageThisMonth | null>(null);
@@ -33,6 +36,7 @@ export function AdminAiSettingsPage() {
     setEnabled(r.settings.aiEnabled);
     setProvider(r.settings.aiProvider);
     setModel(r.settings.aiModel);
+    setOptions(r.options);
     setInputPrice(String(microToDollars(r.settings.aiInputPriceMicroUsdPerMTok)));
     setOutputPrice(String(microToDollars(r.settings.aiOutputPriceMicroUsdPerMTok)));
     setUsage(r.usageThisMonth);
@@ -46,6 +50,23 @@ export function AdminAiSettingsPage() {
       })
       .catch((err) => setMessage({ kind: "error", text: describeError(err, "Could not load AI settings.") }));
   }, [accessToken]);
+
+  // The saved value is always selectable, even if it predates the list, so the page never shows a blank select.
+  const providerChoices = options.providers.some((p) => p.id === provider)
+    ? options.providers
+    : [...options.providers, { id: provider, label: `${provider} (not in the list)` }];
+  const modelNames = options.models[provider] ?? [];
+  const modelChoices = (modelNames.includes(model) ? modelNames : [...modelNames, model]).map((m) => ({
+    id: m,
+    label: modelNames.includes(m) ? m : `${m} (not in the list)`
+  }));
+
+  // Switching provider moves to that provider's first model unless the current one belongs to it.
+  function handleProviderChange(next: string) {
+    setProvider(next);
+    const models = options.models[next] ?? [];
+    if (!models.includes(model)) setModel(models[0] ?? "");
+  }
 
   async function handleSave(event: FormEvent) {
     event.preventDefault();
@@ -90,8 +111,23 @@ export function AdminAiSettingsPage() {
               <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} className="h-4 w-4" />
               AI drafts enabled
             </label>
-            <TextField label="Provider" required value={provider} onChange={(e) => setProvider(e.target.value)} />
-            <TextField label="Model" required value={model} onChange={(e) => setModel(e.target.value)} />
+            <Select label="Provider" value={provider} onChange={(e) => handleProviderChange(e.target.value)}>
+              {providerChoices.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </Select>
+            <Select label="Model" value={model} onChange={(e) => setModel(e.target.value)}>
+              {modelChoices.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </Select>
+            <p className="-mt-2 text-xs text-slate-500">
+              Every organization&rsquo;s next AI draft uses the model you save here, and they can see its name on their Billing page.
+            </p>
             {/* items-end: a label that wraps to two lines must not push its input below the other one. */}
             <div className="grid grid-cols-2 items-end gap-3">
               <TextField

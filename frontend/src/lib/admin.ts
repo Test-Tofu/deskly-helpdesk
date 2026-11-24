@@ -213,8 +213,15 @@ export interface AiUsageThisMonth {
   completionTokens: number;
 }
 
+/** The provider and model names the admin may pick, from the server (backend/src/ai/models.ts). */
+export interface AiSettingsOptions {
+  providers: { id: string; label: string }[];
+  models: Record<string, string[]>;
+}
+
 export interface AiSettingsResponse {
   settings: AiSettings;
+  options: AiSettingsOptions;
   usageThisMonth: AiUsageThisMonth;
 }
 

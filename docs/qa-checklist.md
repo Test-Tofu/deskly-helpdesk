@@ -61,7 +61,7 @@ needs a person in a browser; steps at the end. **Not checked**: said so plainly.
 | 14 | One organization: users and recent activity | e2e section 9; `AdminOrgDetailPage.test.tsx` | E2E + Test |
 | 15 | Change limits; the change takes effect | e2e section 9 (seat limit raised, invite then allowed; draft limit lowered, draft then stopped) | E2E |
 | 16 | Suspend and re-enable an organization; suspended users blocked | e2e section 9 (organization suspension and user suspension; the session is refused on the very next request) | E2E + Test |
-| 17 | AI settings (provider, model, on/off) | e2e section 9 (turn off: drafts refused for every org; restore) | E2E. The page itself: **Manual** |
+| 17 | AI settings (provider, model, on/off) | e2e section 9 (turn off: drafts refused for every org; restore; pick a listed model, the organization sees it on its plan, an unlisted one is refused); `aiDraft.test.ts` (the next draft really uses the chosen model); `AdminAiSettingsPage.test.tsx` (dropdowns) | E2E. The page itself: **Manual** |
 | 18 | Recent errors and alerts | e2e section 9 (log read, bad level rejected, the test-alert endpoint) | E2E. Alert delivery was confirmed by the owner (see item 21) |
 
 Also on the admin side, beyond the list: suspend/resume and delete a user,

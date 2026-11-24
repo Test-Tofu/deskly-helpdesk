@@ -43,7 +43,7 @@ export function TicketDetailPage() {
   const [isPostingComment, setIsPostingComment] = useState(false);
   const [isDrafting, setIsDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
-  const [draftUsage, setDraftUsage] = useState<{ used: number; limit: number } | null>(null);
+  const [draftUsage, setDraftUsage] = useState<{ used: number; limit: number; model?: string } | null>(null);
   const [isDraftConfirmOpen, setIsDraftConfirmOpen] = useState(false);
 
   const load = useCallback(() => {
@@ -89,7 +89,7 @@ export function TicketDetailPage() {
   function openDraftConfirm() {
     setIsDraftConfirmOpen(true);
     getBillingPlan(accessToken)
-      .then((plan) => setDraftUsage({ used: plan.aiDraftsUsedThisMonth, limit: plan.aiDraftLimit }))
+      .then((plan) => setDraftUsage({ used: plan.aiDraftsUsedThisMonth, limit: plan.aiDraftLimit, model: plan.aiModel }))
       .catch(() => {
         // Not fatal: confirm without the usage numbers.
       });
@@ -103,7 +103,7 @@ export function TicketDetailPage() {
     try {
       const result = await generateDraft(accessToken, id);
       setCommentBody((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${result.draft}` : result.draft));
-      setDraftUsage({ used: result.used, limit: result.limit });
+      setDraftUsage((prev) => ({ used: result.used, limit: result.limit, model: prev?.model }));
     } catch (err) {
       setDraftError(err instanceof Error ? err.message : "Could not generate a draft.");
     } finally {
@@ -283,6 +283,11 @@ export function TicketDetailPage() {
             The AI will write a suggested reply to this ticket. The ticket&rsquo;s subject, description and comments are sent to the AI
             provider to do this. Nothing is posted: you review and edit the draft first.
           </p>
+          {draftUsage?.model ? (
+            <p className="mt-3">
+              Model: <span className="font-medium text-slate-700">{draftUsage.model}</span>
+            </p>
+          ) : null}
           <p className="mt-3 font-medium text-slate-700">
             This uses 1 of your organization&rsquo;s monthly AI drafts
             {draftUsage ? ` (${draftUsage.used} of ${draftUsage.limit} used so far)` : ""}.

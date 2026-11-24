@@ -10,6 +10,7 @@ import { sendTestAlert } from "../lib/sentry.js";
 import { createInvite, withOrgLock } from "../invites/service.js";
 import { env } from "../env.js";
 import { PLAN_LIMITS } from "../billing/plans.js";
+import { DEFAULT_AI_MODEL, DEFAULT_AI_PROVIDER, aiSettingsOptions, isKnownModel, isKnownProvider } from "../ai/models.js";
 
 const uuid = z.string().uuid();
 const adminUsersQuerySchema = z.object({
@@ -483,11 +484,11 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
   // Feature 6: "AI settings" — one platform-wide row (see PlatformSetting).
   app.get("/admin/settings/ai", async (_req, reply) => {
     const settings = await rawDb.platformSetting.upsert({ where: { id: "singleton" }, update: {}, create: { id: "singleton" } });
-    return reply.send({ settings, usageThisMonth: await aiUsageThisMonth() });
+    return reply.send({ settings, options: aiSettingsOptions(), usageThisMonth: await aiUsageThisMonth() });
   });
   const aiSettingsSchema = z.object({
     aiEnabled: z.boolean().optional(),
-    aiProvider: z.string().trim().min(1).max(60).optional(),
+    aiProvider: z.string().trim().min(1).max(60).refine(isKnownProvider, "Unknown provider").optional(),
     aiModel: z.string().trim().min(1).max(120).optional(),
     // micro-USD per 1M tokens; the UI edits dollars and converts. Capped at $1000 per 1M tokens.
     aiInputPriceMicroUsdPerMTok: z.number().int().min(0).max(1_000_000_000).optional(),
@@ -497,6 +498,21 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
     const parsed = aiSettingsSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "Invalid input", details: parsed.error.flatten().fieldErrors });
+    }
+    // The provider and model must be a pair from the fixed list (ai/models.ts):
+    // a typed-in name nothing serves would make every draft fail for everyone.
+    // Checked on the RESULT of the change, so switching the provider alone is
+    // refused when the stored model does not belong to the new provider.
+    if (parsed.data.aiProvider !== undefined || parsed.data.aiModel !== undefined) {
+      const current = await rawDb.platformSetting.findUnique({ where: { id: "singleton" } });
+      const provider = parsed.data.aiProvider ?? current?.aiProvider ?? DEFAULT_AI_PROVIDER;
+      const model = parsed.data.aiModel ?? current?.aiModel ?? DEFAULT_AI_MODEL;
+      if (!isKnownModel(provider, model)) {
+        return reply.code(400).send({
+          error: "Invalid input",
+          details: { aiModel: [`"${model}" is not an available model for ${provider}`] }
+        });
+      }
     }
     const settings = await rawDb.platformSetting.upsert({
       where: { id: "singleton" },
@@ -508,7 +524,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
       message: "Platform admin changed AI settings",
       context: { changes: parsed.data, adminId: req.platformAdmin?.id }
     });
-    return reply.send({ settings, usageThisMonth: await aiUsageThisMonth() });
+    return reply.send({ settings, options: aiSettingsOptions(), usageThisMonth: await aiUsageThisMonth() });
   });
 
   // Proves the Sentry DSN works: sends one clearly labeled test error and

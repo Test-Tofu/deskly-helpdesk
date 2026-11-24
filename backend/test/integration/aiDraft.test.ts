@@ -318,3 +318,101 @@ describe("draft cost recording (brief feature 4: record usage and cost)", () => 
     }
   });
 });
+
+describe("choosing the AI model in the admin panel", () => {
+  // Creates the platform admin on first use (the table is emptied before each test).
+  async function adminAuth() {
+    const { hashPassword } = await import("../../src/auth/password.js");
+    await rawDb.platformAdmin.create({ data: { email: "admin@model.test", passwordHash: await hashPassword("Admin-Pass-123456") } });
+    const res = await app.inject({ method: "POST", url: "/admin/auth/login", payload: { email: "admin@model.test", password: "Admin-Pass-123456" } });
+    return { authorization: `Bearer ${res.json().accessToken as string}` };
+  }
+  const patch = async (auth: { authorization: string }, payload: Record<string, unknown>) =>
+    app.inject({ method: "PATCH", url: "/admin/settings/ai", headers: auth, payload });
+
+  it("the settings response carries the provider and model lists the dropdowns are built from", async () => {
+    const auth = await adminAuth();
+    const res = await app.inject({ method: "GET", url: "/admin/settings/ai", headers: auth });
+    const { options, settings } = res.json();
+    expect(options.providers).toEqual([{ id: "gemini", label: "Google Gemini" }]);
+    expect(options.models.gemini).toContain("gemini-3.1-flash-lite");
+    expect(options.models.gemini.length).toBeGreaterThan(1);
+    expect(options.models.gemini).toContain(settings.aiModel); // the default is selectable
+  });
+
+  it("an organization sees the model the admin chose, and its next draft actually uses it", async () => {
+    const org = await signup("owner@model1.test", "Model Org 1");
+    const ticketId = await createTicket(org.accessToken);
+    const auth = await adminAuth();
+
+    const before = await app.inject({ method: "GET", url: "/billing/plan", headers: { authorization: `Bearer ${org.accessToken}` } });
+    expect(before.json().aiModel).toBe("gemini-3.1-flash-lite");
+
+    const changed = await patch(auth, { aiModel: "gemini-3.5-flash-lite" });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.json().settings.aiModel).toBe("gemini-3.5-flash-lite");
+
+    const after = await app.inject({ method: "GET", url: "/billing/plan", headers: { authorization: `Bearer ${org.accessToken}` } });
+    expect(after.json().aiModel).toBe("gemini-3.5-flash-lite");
+
+    expect((await draft(org.accessToken, ticketId)).statusCode).toBe(200);
+    const [, modelUsed] = mocks.generate.mock.calls[0] as [unknown, string];
+    expect(modelUsed).toBe("gemini-3.5-flash-lite");
+    const event = await rawDb.aiUsageEvent.findFirstOrThrow({ where: { organizationId: org.organization.id } });
+    expect(event.model).toBe("gemini-3.5-flash-lite");
+  });
+
+  it("the change applies to every organization, not just one", async () => {
+    const a = await signup("owner@model2a.test", "Model Org 2A");
+    const b = await signup("owner@model2b.test", "Model Org 2B");
+    await patch(await adminAuth(), { aiModel: "gemini-flash-lite-latest" });
+    for (const org of [a, b]) {
+      const plan = await app.inject({ method: "GET", url: "/billing/plan", headers: { authorization: `Bearer ${org.accessToken}` } });
+      expect(plan.json().aiModel).toBe("gemini-flash-lite-latest");
+    }
+  });
+
+  it("refuses a model that is not in the list, and keeps the old one", async () => {
+    const auth = await adminAuth();
+    const res = await patch(auth, { aiModel: "gpt-9-imaginary" });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().details.aiModel[0]).toMatch(/not an available model/);
+    const settings = await app.inject({ method: "GET", url: "/admin/settings/ai", headers: auth });
+    expect(settings.json().settings.aiModel).toBe("gemini-3.1-flash-lite");
+  });
+
+  it("refuses an unknown provider, even with a listed model name", async () => {
+    const auth = await adminAuth();
+    expect((await patch(auth, { aiProvider: "openai" })).statusCode).toBe(400);
+    expect((await patch(auth, { aiProvider: "openai", aiModel: "gemini-3.1-flash-lite" })).statusCode).toBe(400);
+  });
+
+  it("accepts the provider and model together when they are a listed pair", async () => {
+    const res = await patch(await adminAuth(), { aiProvider: "gemini", aiModel: "gemini-3.1-flash-lite-preview" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().settings).toMatchObject({ aiProvider: "gemini", aiModel: "gemini-3.1-flash-lite-preview" });
+  });
+
+  it("still lets the admin change only the prices when an older, unlisted model is stored", async () => {
+    // A model name saved before this list existed must not lock the admin out of editing other settings.
+    await rawDb.platformSetting.upsert({
+      where: { id: "singleton" },
+      update: { aiModel: "gemini-2.5-flash" },
+      create: { id: "singleton", aiModel: "gemini-2.5-flash" }
+    });
+    const res = await patch(await adminAuth(), { aiInputPriceMicroUsdPerMTok: 300_000 });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().settings.aiModel).toBe("gemini-2.5-flash");
+  });
+
+  it("requires the platform admin: a customer token cannot change the model", async () => {
+    const org = await signup("owner@model3.test", "Model Org 3");
+    const res = await app.inject({
+      method: "PATCH",
+      url: "/admin/settings/ai",
+      headers: { authorization: `Bearer ${org.accessToken}` },
+      payload: { aiModel: "gemini-3.5-flash-lite" }
+    });
+    expect([401, 403]).toContain(res.statusCode);
+  });
+});

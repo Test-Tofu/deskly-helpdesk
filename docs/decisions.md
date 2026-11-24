@@ -996,3 +996,36 @@ at 4,000 characters and fenced as untrusted data (decision 13).
   would hide this but also make two agents indistinguishable.
 - **Limits that remain:** comments older than the newest 20 are dropped, and a
   single field longer than 4,000 characters is cut.
+
+## 25. Choosing the AI model: a list of names, nothing more
+
+The admin AI settings page offers the provider and the model as dropdowns
+(`backend/src/ai/models.ts`) instead of free text. The model is only a NAME: the
+call is made the same way for every model, and prices stay hand-set next to the
+dropdown (changing the model does not change them, and the page says so).
+Organizations can see which model is in use: it is on their Billing page and in
+the confirmation before an AI draft, both read from the same platform setting,
+and the next draft is sent to that model (tested).
+
+- **Why a list.** Free text let the admin save a name nothing serves, which fails
+  every draft for every organization until someone fixes it. That already
+  happened once with a retired model (decision 13). The server also rejects any
+  provider or model not in the list, so calling the API directly cannot bypass it.
+- **How the four names were chosen.** Each was sent a one-token request on
+  2026-11-23 and answered quickly: `gemini-3.1-flash-lite` (the default),
+  `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite-preview`, `gemini-flash-lite-latest`.
+  Left out on purpose: the `gemini-2.5-*` models (HTTP 404, closed to new
+  accounts), `gemini-3.7-flash` and `gemini-3.8-flash` (HTTP 503 under load),
+  `gemini-3.5-flash` and `gemini-3.6-flash` (answered, but in 14 to 17 seconds,
+  close to the 20 second request timeout), `gemini-3.1-pro-preview` (no free quota).
+  Availability on Google's side changes: re-check before relying on a name.
+- **One provider.** Gemini is the only provider that is implemented, so the
+  provider dropdown has one entry. A second provider needs a new class behind the
+  `AiProvider` interface, not just a name in a list.
+- **Ruled out:** filling the dropdown live from Google's model list (an extra call
+  on every page load, and a listed model is not always usable: `gemini-2.5-flash`
+  was listed and still returned 404); per-model prices and per-model behaviour
+  (no behaviour differs by model, and I cannot verify the prices).
+- **An older saved model** that is no longer in the list stays selectable and is
+  labelled "(not in the list)", and the admin can still edit other settings
+  without being forced to change it.

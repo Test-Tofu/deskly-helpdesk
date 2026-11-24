@@ -167,6 +167,11 @@ export function BillingPage() {
                 </p>
               </div>
               <UsageBar used={plan.aiDraftsUsedThisMonth} limit={plan.aiDraftLimit} />
+              {plan.aiModel ? (
+                <p className="mt-3 text-xs text-slate-500">
+                  AI model used for drafts: <span className="font-medium text-slate-700">{plan.aiModel}</span>
+                </p>
+              ) : null}
             </div>
           </div>
         </>

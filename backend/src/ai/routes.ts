@@ -9,11 +9,12 @@ import { countedDraftsWhere } from "./usage.js";
 import { computeCostMicroUsd } from "./cost.js";
 import { draftParamsSchema } from "./schemas.js";
 import type { Ticket } from "@prisma/client";
+import { DEFAULT_AI_MODEL, DEFAULT_AI_PROVIDER } from "./models.js";
 
 const DEFAULT_SETTINGS = {
   aiEnabled: true,
-  aiProvider: "gemini",
-  aiModel: "gemini-3.1-flash-lite",
+  aiProvider: DEFAULT_AI_PROVIDER,
+  aiModel: DEFAULT_AI_MODEL,
   aiInputPriceMicroUsdPerMTok: 250_000,
   aiOutputPriceMicroUsdPerMTok: 1_500_000
 };
