@@ -781,8 +781,9 @@ Honest list, against `brief/features.md` and `brief/definition-of-done.md`:
   version is built and tested behind `EMAIL_DELIVERY=none`, and EmailJS is what I
   would use to send a real link (#23).
 - **No separate admin role.** The feature list names owner, admin and agent. Only
-  owner and agent exist; the platform admin is a separate system. Cut to keep
-  authorization simple, see #9 and #11.
+  owner and agent exist; the platform admin is a separate system. The removal is
+  recorded in #9 and #11, but the reason was not written down at the time, so
+  read it as a cut against the feature list, not as a design choice.
 - **A platform admin cannot delete a whole organization.** It can suspend and
   re-enable one (what the brief asks for), delete individual users and cancel
   invites. Deleting an organization would also need a rule for an active Stripe
