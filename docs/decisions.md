@@ -774,7 +774,27 @@ Honest list, against `brief/features.md` and `brief/definition-of-done.md`:
   session creation and webhook signature rejection are checked against real
   Stripe in the e2e script; the paid-then-upgraded path is mocked in tests and
   left to the manual browser walk.
-- **Real email.** None; links are shown on screen, as the brief allows.
+- **Real email.** None. Invite links are shown on screen, as the brief allows.
+- **Password reset is the no-email demo flow, which is not safe for a real product.**
+  Anyone who knows an email address can reset that account, and the page says
+  whether an email has an account. Cut for lack of an email service; the strict
+  version is built and tested behind `EMAIL_DELIVERY=none`, and EmailJS is what I
+  would use to send a real link (#23).
+- **No separate admin role.** The feature list names owner, admin and agent. Only
+  owner and agent exist; the platform admin is a separate system. Cut to keep
+  authorization simple, see #9 and #11.
+- **A platform admin cannot delete a whole organization.** It can suspend and
+  re-enable one (what the brief asks for), delete individual users and cancel
+  invites. Deleting an organization would also need a rule for an active Stripe
+  subscription, so I left it out. Test organizations can be removed by SQL.
+- **No automatic database backups.** The database is a Docker volume on one
+  droplet; the manual dump is in `docs/deploy.md`. One machine is one failure.
+- **AI draft limits.** The free Gemini tier may train on prompts, and staff emails
+  are in the prompt (#13, #24), so this is for demo data only. The cost figure is
+  an estimate at list price and counts visible output tokens, so a model that
+  spends hidden reasoning tokens would read low (#19). Only four model names are
+  offered and only Gemini is implemented (#25).
+- **No bonus features.** No text-to-speech or speech-to-text.
 - **`GET /admin/me`.** After a reload the admin's email is blank on Settings.
 - **Frontend CSP, httpOnly cookies, least-privilege database role** (see #15).
 - **Browser-level verification.** The UI is covered by component tests and
