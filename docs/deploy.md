@@ -168,6 +168,29 @@ The database lives in the Docker volume `deskly-prod_deskly_prod_pgdata`. There
 is no automatic backup yet. A manual dump:
 `docker exec deskly-postgres-prod pg_dump -U deskly deskly | gzip > deskly-$(date +%F).sql.gz`.
 
+## Who used it, and how much AI it used
+
+There is no analytics product on the frontend. What exists:
+
+- **The database** records every signup, sign-in activity and AI draft, with
+  dates. On the droplet, from the repo folder:
+  `docker exec -i deskly-postgres-prod psql -U deskly -d deskly < scripts/usage-report.sql`
+  (read-only; shows the last 14 days, hides the `ZZ live check` smoke-test
+  organizations). The output holds real emails: keep it out of chats and the repo.
+- **nginx's access log** is the only place with visitor IPs
+  (`/var/log/nginx/access.log*`; Ubuntu keeps about 14 daily files). It covers every
+  site on that nginx, so filter by path, for example:
+  `sudo zcat -f /var/log/nginx/access.log* | grep -E '"POST /auth/(signup|login)' | awk '{print $1, $4, $7, $9}'`
+  (IP, time, path, status; 401 is a wrong password, 429 a lockout). The app's own
+  pm2 log shows the proxy's address, not the visitor's, so it cannot be used for IPs.
+- **Location** is not stored anywhere. Look an IP up with a GeoIP service.
+- **Frontend page views** are not recorded. Vercel Web Analytics is off; turning it
+  on counts from that day only, and would need query strings stripped first, because
+  reset and invite links carry tokens in the URL.
+- **Gemini usage** is in the database (drafts, tokens, estimated cost) and in Google
+  AI Studio's usage page for the key, which also counts any other call made with
+  that key, including manual tests.
+
 ## What has and has not been verified
 
 Verified locally: the shell scripts parse (`bash -n`); the compose file refuses
